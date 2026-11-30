@@ -118,6 +118,8 @@ extern ConVar sk_healthkit;
 // dvs: for opening doors -- these should probably not be here
 #include "ai_route.h"
 #include "ai_waypoint.h"
+#include "hlz/NavMeshCrowd.h"
+
 
 #include "utlbuffer.h"
 #include "gamestats.h"
@@ -633,6 +635,7 @@ void CAI_BaseNPC::Event_Killed( const CTakeDamageInfo &info )
 	}
 
 	Wake( false );
+	EZ2_CrowdUnregister(this);
 
 #ifdef EZ
 	KillSprites(0.0f);
@@ -13676,6 +13679,9 @@ CAI_BaseNPC::~CAI_BaseNPC(void)
 //-----------------------------------------------------------------------------
 void CAI_BaseNPC::UpdateOnRemove(void)
 {
+
+	EZ2_CrowdUnregister(this);
+
 #ifdef EZ
 	KillSprites(0.0f);
 #endif

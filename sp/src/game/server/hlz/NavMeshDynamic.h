@@ -16,14 +16,8 @@
 class CBaseEntity;
 class CAI_BaseNPC;
 
-bool EZ2_NavPointInPropCutout(const Vector& p);
-void EZ2_NavGetPropCutoutFootprints(std::vector<std::vector<Vector> >& out);
-// Legacy single-point API (thin wrapper over EZ2_NavBuildCutoutDetour: returns the first wrap-around waypoint)
-bool EZ2_NavFindCutoutDetour(const Vector& a, const Vector& b, float clearance, Vector& outPt);
-// Wraps the leg a->b around resting-prop footprints inflated by `clearance`.
-// Returns 0 = leg clear, 1 = out[] holds waypoints (excluding a and b), -1 = blocked with no way around
-// (pBlockCenter / pBlockRadius, if given, describe the blocking prop for EZ2_NavMarkBlocked)
-int EZ2_NavBuildCutoutDetour(const Vector& a, const Vector& b, float clearance, std::vector<Vector>& out, Vector* pBlockCenter = NULL, float* pBlockRadius = NULL);
+// True if p lies directly on the active navmesh (outside any carved obstacles) and not blocked
+bool EZ2_NavIsPointWalkable(const Vector& p, float maxDistXZ = 12.0f);
 
 enum
 {
@@ -42,13 +36,13 @@ struct EZ2_NavDynCoverSpot_t
 	EHANDLE hSourceEnt;
 };
 
-int  EZ2_NavGetDynState(int polyIndex);
+int  EZ2_NavGetDynState(unsigned int polyRef);
 int  EZ2_NavGetDynStateByRef(unsigned int polyRef);
 
 // Temporary path-cost danger zone (fire, hurt triggers, etc). Grenades are picked up automatically.
 void EZ2_NavAddDanger(const Vector& pos, float radius, float duration, float penalty = 4.0f);
 
-CBaseEntity* EZ2_NavGetDoorForPoly(int polyIndex);
+CBaseEntity* EZ2_NavGetDoorForPoly(unsigned int polyRef);
 // Temporarily block polys near a point (path-failure feedback; replaces stale-link logic)
 void EZ2_NavMarkBlocked(const Vector& pos, float radius, float duration);
 // Blacklist one off-mesh jump link (either direction) so path queries skip it for a while

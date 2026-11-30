@@ -456,6 +456,15 @@ void CNPC_Soldat::Spawn()
 	m_flDiscipline = RandomFloat(0.2f, 0.8f);
 	m_flMorale = 1.0f;
 
+	TacticalRole_t eTacticalRole = TACTICAL_ROLE_ASSAULT;
+	if (m_iRole == SOLDAT_ROLE_SNIPER || m_iRole == SOLDAT_ROLE_HSNIPER || m_iRole == SOLDAT_ROLE_MARKSMAN || m_iRole == SOLDAT_ROLE_AUTORIFLE)
+		eTacticalRole = TACTICAL_ROLE_OVERWATCH;
+	else if (m_iRole == SOLDAT_ROLE_BREACHER)
+		eTacticalRole = TACTICAL_ROLE_BREACHER;
+	else if (m_iRole == SOLDAT_ROLE_LEADER || m_iRole == SOLDAT_ROLE_RTO || m_iRole == SOLDAT_ROLE_MEDIC)
+		eTacticalRole = TACTICAL_ROLE_SUPPORT;
+	m_Tactics.Init(this, eTacticalRole);
+
 	// stagger the first chat so a freshly spawned group doesn't all open at once
 	m_flNextChatT = gpGlobals->curtime + RandomFloat(2.0f, npc_soldat_chatter_max.GetFloat());
 
@@ -600,6 +609,7 @@ void CNPC_Soldat::PrescheduleThink()
 	UpdatePlayerSquadWatch();
 	UpdatePatrol();
 	UpdateStation();
+	m_Tactics.Update();
 }
 
 void CNPC_Soldat::AddSuppression(float amount)
@@ -978,6 +988,7 @@ void CNPC_Soldat::Event_Killed(const CTakeDamageInfo& info)
 {
 	m_hHealTarget = NULL;
 	ReleaseSweep();
+	m_Tactics.OnKilled();
 
 	if (IsLeaderRole() && npc_soldat_leader_down.GetBool())
 		HandleLeaderDown();
@@ -1930,6 +1941,13 @@ int CNPC_Soldat::SelectCombatSchedule()
 	if (iRole != SCHED_NONE)
 		return iRole;
 
+	if (!InPlayerSquad())
+	{
+		int nTacticalSched = m_Tactics.SelectTacticalSchedule();
+		if (nTacticalSched != SCHED_NONE)
+			return nTacticalSched;
+	}
+
 	return BaseClass::SelectCombatSchedule();
 }
 
@@ -2705,6 +2723,8 @@ void CNPC_Soldat::UpdateOnRemove(void)
 		UTIL_Remove(pStation);
 	m_hStationPt = NULL;
 
+	m_Tactics.OnKilled();
+
 	BaseClass::UpdateOnRemove();
 }
 
@@ -3044,6 +3064,11 @@ int CNPC_Soldat::SelectPatrolStationSchedule()
 // Patrol stations are walked: swap the chase's run task for the stock walk task.
 void CNPC_Soldat::StartTask(const Task_t* pTask)
 {
+
+	if (m_Tactics.StartTacticalTask(pTask))
+		return;
+
+
 	if (pTask->iTask == TASK_RUN_PATH && m_bStation && m_iStationKind == SOLDAT_STATION_PATROL &&
 		IsCurSchedule(SCHED_TARGET_CHASE, false))
 	{

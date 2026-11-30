@@ -4,11 +4,16 @@
 
 #include <string.h>
 #include <float.h>
+#include <math.h>
+#include <vector>
 
 #include "Recast.h"
 #include "DetourNavMesh.h"
 #include "DetourNavMeshBuilder.h"
-#include "NavMeshBuilder_Node.h"   // EZ2_NAV_AREA_JUMP, EZ2_NAV_FLAG_*
+#include "DetourTileCache.h"
+#include "DetourTileCacheBuilder.h"
+#include "DetourCommon.h"
+#include "NavMeshBuilder_Node.h"   // EZ2_NAV_AREA_*, EZ2_NAV_FLAG_*
 
 // Source filesystem & console output helpers
 #include "filesystem.h"
@@ -28,10 +33,6 @@ int BakeFullMeshJumpLinks(const dtNavMesh* pNavMesh, std::vector<FullNavJumpLink
 
 namespace
 {
-	// Generated links are cached so runtime carve rebuilds don't re-run the bake
-	static std::vector<FullNavJumpLink_t> s_JumpCache;
-	static char s_JumpCacheMap[128] = "";
-
 	inline void SourceVecToRecast(const Vector& src, float dst[3])
 	{
 		dst[0] = src.x;
@@ -52,6 +53,22 @@ namespace
 			}
 		}
 	};
+
+	struct BakedTileCacheLayer_t
+	{
+		unsigned char* data;
+		int size;
+	};
+
+	static void FreeBakedLayers(std::vector<BakedTileCacheLayer_t>& layers)
+	{
+		for (size_t i = 0; i < layers.size(); ++i)
+		{
+			if (layers[i].data)
+				dtFree(layers[i].data);
+		}
+		layers.clear();
+	}
 
 	static void FreeMeshBuffers(float*& pVerts, int*& pTris, unsigned char*& pTriAreas)
 	{
@@ -88,7 +105,8 @@ bool BuildAndSaveFullSoloNavMesh(
 	const FullNavBuildConfig_t& config,
 	bool bAttachImmediately,
 	const FullNavExtras_t* pExtras,
-	bool bSaveToDisk
+	bool bSaveToDisk,
+	const char* pszFileSuffix
 )
 {
 	if (!pszMapName || !pszMapName[0] || triangles.empty())
@@ -147,59 +165,51 @@ bool BuildAndSaveFullSoloNavMesh(
 
 	const float spanX = bmax[0] - bmin[0];
 	const float spanZ = bmax[2] - bmin[2];
-	const float FULL_NAV_TILE_SIZE = MAX(spanX, spanZ) + 1.0f;
 
-	const int gw = 1;
-	const int gh = 1;
-	const int maxAllowedTiles = 1;
-
-	dtNavMesh* pNavMesh = dtAllocNavMesh();
-	if (!pNavMesh)
-	{
-		delete[] pAllVerts;
-		delete[] pAllTris;
-		return false;
-	}
-
-	dtNavMeshParams meshParams;
-	memset(&meshParams, 0, sizeof(meshParams));
-	rcVcopy(meshParams.orig, bmin);
-	meshParams.tileWidth = FULL_NAV_TILE_SIZE;
-	meshParams.tileHeight = FULL_NAV_TILE_SIZE;
-	meshParams.maxTiles = maxAllowedTiles;
-	meshParams.maxPolys = 1 << 20;
-
-	const dtStatus st = pNavMesh->init(&meshParams);
-	if (dtStatusFailed(st))
-	{
-		Warning("[EZ2 NavMesh] dtNavMesh::init failed (status 0x%x, tiles=%d)\n", (unsigned)st, maxAllowedTiles);
-		dtFreeNavMesh(pNavMesh);
-		delete[] pAllVerts;
-		delete[] pAllTris;
-		return false;
-	}
-
-	CRecastBuildContext ctx;
+	// dtTileCacheLayerHeader stores width/height in unsigned char (<= 255 cells after stripping borders)
 	const int borderSize = MAX(1, static_cast<int>(ceilf(config.agentRadius / config.cellSize))) + 3;
 	const float padXZ = borderSize * config.cellSize;
-	int totalBytes = 0;
-	int addedTiles = 0;
 
-	std::vector<int> tileTris;
-	tileTris.reserve(totalTriCount / 4 + 64);
+	ConVarRef tileSizeVar("ez2_nav_tile_size");
+	const float reqTileSize = (tileSizeVar.IsValid() && tileSizeVar.GetFloat() > 0.0f) ? tileSizeVar.GetFloat() : 384.0f;
+	int tileCells = clamp(static_cast<int>(floorf(reqTileSize / config.cellSize + 0.5f)), 16, 255);
 
-	for (int ty = 0; ty < gh && addedTiles < maxAllowedTiles; ++ty)
+	int gwTotal = 0, ghTotal = 0;
+	rcCalcGridSize(bmin, bmax, config.cellSize, &gwTotal, &ghTotal);
+	int gw = MAX(1, (gwTotal + tileCells - 1) / tileCells);
+	int gh = MAX(1, (ghTotal + tileCells - 1) / tileCells);
+
+	// Auto-widen tiles on huge maps so multi-layer tile count stays cleanly within dtNavMesh limits
+	while (gw * gh > 1536 && tileCells < 255)
 	{
-		for (int tx = 0; tx < gw && addedTiles < maxAllowedTiles; ++tx)
+		tileCells = MIN(255, tileCells + 32);
+		gw = MAX(1, (gwTotal + tileCells - 1) / tileCells);
+		gh = MAX(1, (ghTotal + tileCells - 1) / tileCells);
+	}
+
+	const float tileWorldSize = tileCells * config.cellSize;
+
+	dtTileCacheCompressor* pCompressor = g_EZ2NavMeshManager.GetTileCacheCompressor();
+	dtTileCacheAlloc* pTcAlloc = g_EZ2NavMeshManager.GetTileCacheAlloc();
+	dtTileCacheMeshProcess* pMeshProc = g_EZ2NavMeshManager.GetTileCacheMeshProcess();
+
+	CRecastBuildContext ctx;
+	std::vector<BakedTileCacheLayer_t> bakedLayers;
+	std::vector<int> tileTris;
+	tileTris.reserve(totalTriCount / MAX(1, gw * gh) + 64);
+
+	for (int ty = 0; ty < gh; ++ty)
+	{
+		for (int tx = 0; tx < gw; ++tx)
 		{
 			float tbmin[3], tbmax[3];
-			tbmin[0] = bmin[0] + tx * FULL_NAV_TILE_SIZE;
+			tbmin[0] = bmin[0] + tx * tileWorldSize;
 			tbmin[1] = bmin[1];
-			tbmin[2] = bmin[2] + ty * FULL_NAV_TILE_SIZE;
+			tbmin[2] = bmin[2] + ty * tileWorldSize;
 
-			tbmax[0] = tbmin[0] + FULL_NAV_TILE_SIZE;
+			tbmax[0] = tbmin[0] + tileWorldSize;
 			tbmax[1] = bmax[1];
-			tbmax[2] = tbmin[2] + FULL_NAV_TILE_SIZE;
+			tbmax[2] = tbmin[2] + tileWorldSize;
 
 			const float qMinX = tbmin[0] - padXZ;
 			const float qMaxX = tbmax[0] + padXZ;
@@ -261,21 +271,17 @@ bool BuildAndSaveFullSoloNavMesh(
 			cfg.maxVertsPerPoly = 6;
 			cfg.detailSampleDist = cfg.cs * 6.0f;
 			cfg.detailSampleMaxError = cfg.ch * 1.0f;
+			cfg.tileSize = tileCells;
 			cfg.borderSize = borderSize;
+			cfg.width = tileCells + borderSize * 2;
+			cfg.height = tileCells + borderSize * 2;
 
-			cfg.bmin[0] = tbmin[0] - padXZ;
+			cfg.bmin[0] = qMinX;
 			cfg.bmin[1] = tbmin[1];
-			cfg.bmin[2] = tbmin[2] - padXZ;
-			cfg.bmax[0] = tbmax[0] + padXZ;
+			cfg.bmin[2] = qMinZ;
+			cfg.bmax[0] = qMaxX;
 			cfg.bmax[1] = tbmax[1];
-			cfg.bmax[2] = tbmax[2] + padXZ;
-
-			rcCalcGridSize(cfg.bmin, cfg.bmax, cfg.cs, &cfg.width, &cfg.height);
-			if (cfg.width <= 0 || cfg.height <= 0)
-			{
-				FreeMeshBuffers(pTVerts, pTTris, pTTriAreas);
-				continue;
-			}
+			cfg.bmax[2] = qMaxZ;
 
 			rcHeightfield* pSolid = rcAllocHeightfield();
 			if (!pSolid || !rcCreateHeightfield(&ctx, *pSolid, cfg.width, cfg.height, cfg.bmin, cfg.bmax, cfg.cs, cfg.ch))
@@ -314,216 +320,203 @@ bool BuildAndSaveFullSoloNavMesh(
 			rcFreeHeightField(pSolid);
 			pSolid = NULL;
 
-			if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *pCHF) ||
-				!rcBuildDistanceField(&ctx, *pCHF) ||
-				!rcBuildRegions(&ctx, *pCHF, cfg.borderSize, cfg.minRegionArea, cfg.mergeRegionArea))
-			{
-				rcFreeCompactHeightfield(pCHF);
-				delete[] pTTriAreas;
-				continue;
-			}
-
 			delete[] pTTriAreas;
 			pTTriAreas = NULL;
 
-			rcContourSet* pCSet = rcAllocContourSet();
-			if (!pCSet || !rcBuildContours(&ctx, *pCHF, cfg.maxSimplificationError, cfg.maxEdgeLen, *pCSet))
+			if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *pCHF))
 			{
 				rcFreeCompactHeightfield(pCHF);
-				rcFreeContourSet(pCSet);
 				continue;
 			}
 
-			rcPolyMesh* pPMesh = rcAllocPolyMesh();
-			if (!pPMesh || !rcBuildPolyMesh(&ctx, *pCSet, cfg.maxVertsPerPoly, *pPMesh))
+			rcHeightfieldLayerSet* pLSet = rcAllocHeightfieldLayerSet();
+			if (!pLSet || !rcBuildHeightfieldLayers(&ctx, *pCHF, cfg.borderSize, cfg.walkableHeight, *pLSet))
 			{
 				rcFreeCompactHeightfield(pCHF);
-				rcFreeContourSet(pCSet);
-				rcFreePolyMesh(pPMesh);
+				rcFreeHeightfieldLayerSet(pLSet);
 				continue;
 			}
-
-			rcPolyMeshDetail* pDMesh = rcAllocPolyMeshDetail();
-			if (!pDMesh || !rcBuildPolyMeshDetail(&ctx, *pPMesh, *pCHF, cfg.detailSampleDist, cfg.detailSampleMaxError, *pDMesh))
-			{
-				rcFreeCompactHeightfield(pCHF);
-				rcFreeContourSet(pCSet);
-				rcFreePolyMesh(pPMesh);
-				rcFreePolyMeshDetail(pDMesh);
-				continue;
-			}
-
-			DevMsg("[EZ2 NavMesh] polymesh: %d polys, %d verts\n", pPMesh->npolys, pPMesh->nverts);
 
 			rcFreeCompactHeightfield(pCHF);
-			rcFreeContourSet(pCSet);
 
-			for (int i = 0; i < pPMesh->npolys; ++i)
+			for (int layerIdx = 0; layerIdx < pLSet->nlayers; ++layerIdx)
 			{
-				if (pPMesh->areas[i] != RC_NULL_AREA)
+				const rcHeightfieldLayer* layer = &pLSet->layers[layerIdx];
+				if (layer->width <= 0 || layer->height <= 0 || layer->width > 255 || layer->height > 255)
+					continue;
+
+				dtTileCacheLayerHeader tcHeader;
+				memset(&tcHeader, 0, sizeof(tcHeader));
+				tcHeader.magic = DT_TILECACHE_MAGIC;
+				tcHeader.version = DT_TILECACHE_VERSION;
+				tcHeader.tx = tx;
+				tcHeader.ty = ty;
+				tcHeader.tlayer = layerIdx;
+				dtVcopy(tcHeader.bmin, layer->bmin);
+				dtVcopy(tcHeader.bmax, layer->bmax);
+				tcHeader.width = static_cast<unsigned char>(layer->width);
+				tcHeader.height = static_cast<unsigned char>(layer->height);
+				tcHeader.minx = static_cast<unsigned char>(layer->minx);
+				tcHeader.maxx = static_cast<unsigned char>(layer->maxx);
+				tcHeader.miny = static_cast<unsigned char>(layer->miny);
+				tcHeader.maxy = static_cast<unsigned char>(layer->maxy);
+				tcHeader.hmin = static_cast<unsigned short>(layer->hmin);
+				tcHeader.hmax = static_cast<unsigned short>(layer->hmax);
+
+				unsigned char* pLayerData = NULL;
+				int layerDataSize = 0;
+				if (dtStatusSucceed(dtBuildTileCacheLayer(pCompressor, &tcHeader,
+					layer->heights, layer->areas, layer->cons, &pLayerData, &layerDataSize)) &&
+					pLayerData && layerDataSize > 0)
 				{
-					pPMesh->areas[i] = 0;
-					pPMesh->flags[i] = 0x01;
+					BakedTileCacheLayer_t baked;
+					baked.data = pLayerData;
+					baked.size = layerDataSize;
+					bakedLayers.push_back(baked);
+				}
+				else if (pLayerData)
+				{
+					dtFree(pLayerData);
 				}
 			}
 
-			dtNavMeshCreateParams params;
-			memset(&params, 0, sizeof(params));
-			params.verts = pPMesh->verts;
-			params.vertCount = pPMesh->nverts;
-			params.polys = pPMesh->polys;
-			params.polyAreas = pPMesh->areas;
-			params.polyFlags = pPMesh->flags;
-			params.polyCount = pPMesh->npolys;
-			params.nvp = pPMesh->nvp;
-			params.detailMeshes = pDMesh->meshes;
-			params.detailVerts = pDMesh->verts;
-			params.detailVertsCount = pDMesh->nverts;
-			params.detailTris = pDMesh->tris;
-			params.detailTriCount = pDMesh->ntris;
-			params.walkableHeight = config.agentHeight;
-			params.walkableRadius = config.agentRadius;
-			params.walkableClimb = config.agentMaxClimb;
-			rcVcopy(params.bmin, tbmin);
-			rcVcopy(params.bmax, tbmax);
-			params.cs = cfg.cs;
-			params.ch = cfg.ch;
-			params.buildBvTree = true;
-
-			unsigned char* pNavData = NULL;
-			int navDataSize = 0;
-			if (dtCreateNavMeshData(&params, &pNavData, &navDataSize) && pNavData && navDataSize > 0)
-			{
-				dtMeshHeader* pHeader = reinterpret_cast<dtMeshHeader*>(pNavData);
-				pHeader->x = tx;
-				pHeader->y = ty;
-				pHeader->layer = 0;
-
-				dtTileRef tileRef = 0;
-				if (dtStatusSucceed(pNavMesh->addTile(pNavData, navDataSize, DT_TILE_FREE_DATA, 0, &tileRef)))
-				{
-					totalBytes += navDataSize;
-					++addedTiles;
-
-					// Pass 2: generate jump links from the mesh just built, then rebuild the tile with them
-					std::vector<FullNavJumpLink_t> jumps;
-					if (!bSaveToDisk && !s_JumpCache.empty() && Q_stricmp(s_JumpCacheMap, pszMapName) == 0)
-					{
-						jumps = s_JumpCache;
-					}
-					else
-					{
-						BakeFullMeshJumpLinks(pNavMesh, jumps);
-						if (pExtras)   // optional nodegraph jumps (ez2_nav_jump_use_nodegraph)
-							jumps.insert(jumps.end(), pExtras->jumps.begin(), pExtras->jumps.end());
-						s_JumpCache = jumps;
-						Q_strncpy(s_JumpCacheMap, pszMapName, sizeof(s_JumpCacheMap));
-					}
-
-					const std::vector<EZ2_NavClimb_t> noClimbs;
-					const std::vector<EZ2_NavClimb_t>& climbs = pExtras ? pExtras->climbs : noClimbs;
-
-					if (!jumps.empty() || !climbs.empty())
-					{
-						const int nJump = (int)jumps.size();
-						const int nOff = nJump + (int)climbs.size();
-						std::vector<float>          offVerts(nOff * 6);
-						std::vector<float>          offRad(nOff);
-						std::vector<unsigned char>  offDir(nOff), offAreas(nOff);
-						std::vector<unsigned short> offFlags(nOff);
-						std::vector<unsigned int>   offIds(nOff);
-
-						const float jumpRad = pExtras ? pExtras->jumpRadius : 48.0f;
-						for (int j = 0; j < nJump; ++j)
-						{
-							SourceVecToRecast(jumps[j].a, &offVerts[j * 6 + 0]);
-							SourceVecToRecast(jumps[j].b, &offVerts[j * 6 + 3]);
-							offRad[j] = jumpRad;
-							offDir[j] = jumps[j].bBidir ? DT_OFFMESH_CON_BIDIR : 0;
-							offAreas[j] = EZ2_NAV_AREA_JUMP;
-							offFlags[j] = EZ2_NAV_FLAG_WALK | EZ2_NAV_FLAG_JUMP;
-							offIds[j] = (unsigned int)j;
-						}
-						for (int c = 0; c < (int)climbs.size(); ++c)
-						{
-							const int idx = nJump + c;
-							SourceVecToRecast(climbs[c].base, &offVerts[idx * 6 + 0]);
-							SourceVecToRecast(climbs[c].top, &offVerts[idx * 6 + 3]);
-							offRad[idx] = jumpRad;
-							offDir[idx] = DT_OFFMESH_CON_BIDIR;
-							offAreas[idx] = EZ2_NAV_AREA_CLIMB;
-							offFlags[idx] = EZ2_NAV_FLAG_WALK | EZ2_NAV_FLAG_CLIMB;
-							offIds[idx] = EZ2_NAV_CLIMB_USERID_FLAG | (unsigned int)c;
-						}
-
-						params.offMeshConVerts = &offVerts[0];
-						params.offMeshConRad = &offRad[0];
-						params.offMeshConDir = &offDir[0];
-						params.offMeshConAreas = &offAreas[0];
-						params.offMeshConFlags = &offFlags[0];
-						params.offMeshConUserID = &offIds[0];
-						params.offMeshConCount = nOff;
-
-						unsigned char* pData2 = NULL;
-						int size2 = 0;
-						if (dtCreateNavMeshData(&params, &pData2, &size2) && pData2 && size2 > 0)
-						{
-							dtMeshHeader* pH2 = reinterpret_cast<dtMeshHeader*>(pData2);
-							pH2->x = tx;
-							pH2->y = ty;
-							pH2->layer = 0;
-
-							if (dtStatusSucceed(pNavMesh->removeTile(tileRef, NULL, NULL)))
-							{
-								totalBytes -= navDataSize;
-								if (dtStatusSucceed(pNavMesh->addTile(pData2, size2, DT_TILE_FREE_DATA, 0, NULL)))
-									totalBytes += size2;
-								else
-								{
-									dtFree(pData2);
-									--addedTiles;
-								}
-							}
-							else
-								dtFree(pData2);
-						}
-					}
-				}
-				else
-				{
-					dtFree(pNavData);
-				}
-			}
-
-			rcFreePolyMesh(pPMesh);
-			rcFreePolyMeshDetail(pDMesh);
+			rcFreeHeightfieldLayerSet(pLSet);
 		}
 	}
 
 	delete[] pAllVerts;
 	delete[] pAllTris;
 
-	if (addedTiles <= 0)
+	if (bakedLayers.empty())
 	{
-		Warning("[EZ2 NavMesh] No tile produced (tris=%d, bounds %.0f x %.0f). Run 'developer 1' for [Recast] errors.\n",
+		Warning("[EZ2 NavMesh] No tile-cache layers produced (tris=%d, bounds %.0f x %.0f). Run 'developer 1' for [Recast] errors.\n",
 			totalTriCount, spanX, spanZ);
-		dtFreeNavMesh(pNavMesh);
 		return false;
 	}
 
-	if (!g_EZ2NavMeshManager.SetNavMesh(pNavMesh, EZ2_NAV_PROFILE_FULL))
+	const int actualLayerCount = static_cast<int>(bakedLayers.size());
+	const unsigned int maxTilesPot = dtNextPow2(static_cast<unsigned int>(MAX(64, actualLayerCount + actualLayerCount / 4 + 16)));
+	if (maxTilesPot > 4096u)
+	{
+		Warning("[EZ2 NavMesh] Too many tile-cache layers (%d > 4096 max). Increase ez2_nav_tile_size or ez2_nav_cell_size.\n", actualLayerCount);
+		FreeBakedLayers(bakedLayers);
 		return false;
+	}
+
+	// dtNavMesh::init enforces m_saltBits >= 10 -> m_tileBits + m_polyBits <= 22
+	const unsigned int tileBits = dtIlog2(maxTilesPot);
+	const unsigned int polyBits = dtMin(static_cast<unsigned int>(12), static_cast<unsigned int>(22 - tileBits));
+
+	dtNavMesh* pNavMesh = dtAllocNavMesh();
+	if (!pNavMesh)
+	{
+		FreeBakedLayers(bakedLayers);
+		return false;
+	}
+
+	dtNavMeshParams meshParams;
+	memset(&meshParams, 0, sizeof(meshParams));
+	rcVcopy(meshParams.orig, bmin);
+	meshParams.tileWidth = tileWorldSize;
+	meshParams.tileHeight = tileWorldSize;
+	meshParams.maxTiles = static_cast<int>(maxTilesPot);
+	meshParams.maxPolys = 1 << polyBits;
+
+	const dtStatus stMesh = pNavMesh->init(&meshParams);
+	if (dtStatusFailed(stMesh))
+	{
+		Warning("[EZ2 NavMesh] dtNavMesh::init failed (status 0x%x, maxTiles=%u, maxPolys=%d)\n",
+			(unsigned)stMesh, maxTilesPot, meshParams.maxPolys);
+		dtFreeNavMesh(pNavMesh);
+		FreeBakedLayers(bakedLayers);
+		return false;
+	}
+
+	dtTileCacheParams tcParams;
+	memset(&tcParams, 0, sizeof(tcParams));
+	rcVcopy(tcParams.orig, bmin);
+	tcParams.cs = config.cellSize;
+	tcParams.ch = config.cellHeight;
+	tcParams.width = tileCells;
+	tcParams.height = tileCells;
+	tcParams.walkableHeight = config.agentHeight;
+	tcParams.walkableRadius = config.agentRadius;
+	tcParams.walkableClimb = config.agentMaxClimb;
+	tcParams.maxSimplificationError = 1.3f;
+	tcParams.maxTiles = static_cast<int>(maxTilesPot);
+	tcParams.maxObstacles = 512;
+
+	dtTileCache* pTileCache = dtAllocTileCache();
+	if (!pTileCache)
+	{
+		dtFreeNavMesh(pNavMesh);
+		FreeBakedLayers(bakedLayers);
+		return false;
+	}
+
+	const dtStatus stTC = pTileCache->init(&tcParams, pTcAlloc, pCompressor, pMeshProc);
+	if (dtStatusFailed(stTC))
+	{
+		Warning("[EZ2 NavMesh] dtTileCache::init failed (status 0x%x)\n", (unsigned)stTC);
+		dtFreeTileCache(pTileCache);
+		dtFreeNavMesh(pNavMesh);
+		FreeBakedLayers(bakedLayers);
+		return false;
+	}
+
+	for (size_t i = 0; i < bakedLayers.size(); ++i)
+	{
+		if (dtStatusFailed(pTileCache->addTile(bakedLayers[i].data, bakedLayers[i].size, DT_COMPRESSEDTILE_FREE_DATA, NULL)))
+		{
+			for (size_t k = i; k < bakedLayers.size(); ++k)
+				dtFree(bakedLayers[k].data);
+			bakedLayers.clear();
+			dtFreeTileCache(pTileCache);
+			dtFreeNavMesh(pNavMesh);
+			return false;
+		}
+		bakedLayers[i].data = NULL;
+	}
+	bakedLayers.clear();
+
+	static const std::vector<EZ2_NavClimb_t> s_NoClimbs;
+	static const std::vector<FullNavJumpLink_t> s_NoJumps;
+	const float jumpRadius = pExtras ? pExtras->jumpRadius : 48.0f;
+
+	if (!g_EZ2NavMeshManager.SetTileCacheNavMesh(pNavMesh, pTileCache, EZ2_NAV_PROFILE_FULL))
+		return false;
+
+	g_EZ2NavMeshManager.SetNavClimbs(pExtras ? pExtras->climbs : s_NoClimbs);
+	g_EZ2NavMeshManager.SetNavJumps(s_NoJumps, jumpRadius);
+
+	// Pass 1: build base ground polys + climb links
+	if (!g_EZ2NavMeshManager.RebuildAllTileCacheTiles())
+	{
+		g_EZ2NavMeshManager.UnloadMap();
+		return false;
+	}
+
+	// Pass 2: bake jump links from the multi-tile mesh, then rebuild tiles with them embedded
+	std::vector<FullNavJumpLink_t> jumps;
+	BakeFullMeshJumpLinks(pNavMesh, jumps);
+	if (pExtras && !pExtras->jumps.empty())
+		jumps.insert(jumps.end(), pExtras->jumps.begin(), pExtras->jumps.end());
+
+	if (!jumps.empty())
+	{
+		g_EZ2NavMeshManager.SetNavJumps(jumps, jumpRadius);
+		if (!g_EZ2NavMeshManager.RebuildAllTileCacheTiles())
+		{
+			g_EZ2NavMeshManager.UnloadMap();
+			return false;
+		}
+	}
 
 	std::vector<EZ2_NavHint_t> coverHints;
 	const int nCover = BakeFullMeshCoverHints(pNavMesh, coverHints);
 	if (pExtras && !pExtras->entityHints.empty())
-	{
 		coverHints.insert(coverHints.end(), pExtras->entityHints.begin(), pExtras->entityHints.end());
-	}
 	g_EZ2NavMeshManager.SetNavHints(coverHints);
-
-	static const std::vector<EZ2_NavClimb_t> s_NoClimbs;
-	g_EZ2NavMeshManager.SetNavClimbs(pExtras ? pExtras->climbs : s_NoClimbs);
 
 	int boundHints = 0;
 	const std::vector<EZ2_NavHint_t>& snapped = g_EZ2NavMeshManager.GetNavHints();
@@ -533,23 +526,22 @@ bool BuildAndSaveFullSoloNavMesh(
 			++boundHints;
 	}
 
-	// Runtime carves rebuild in memory only. The saved file stays the clean mesh.
 	if (!bSaveToDisk)
 	{
-		DevMsg("[EZ2 NavMesh] Carved navmesh rebuilt (%d tiles, %d cover hints)\n", addedTiles, nCover);
 		if (!bAttachImmediately)
 			g_EZ2NavMeshManager.UnloadMap();
 		return true;
 	}
 
 	char szModPath[MAX_PATH];
-	Q_snprintf(szModPath, sizeof(szModPath), "maps/%s_full.nav", pszMapName);
+	Q_snprintf(szModPath, sizeof(szModPath), "maps/%s_full%s.nav", pszMapName,
+		(pszFileSuffix && pszFileSuffix[0]) ? pszFileSuffix : "");
 
 	const bool bSaved = g_EZ2NavMeshManager.SaveSoloNavMesh(szModPath, pNavMesh, EZ2_NAV_PROFILE_FULL);
 	if (bSaved)
 	{
-		Msg("[EZ2 NavMesh] Saved full solo navmesh to '%s' (%d tiles, %d bytes, %d cover hints baked, %d bound to polys)\n",
-			szModPath, addedTiles, totalBytes, nCover, boundHints);
+		Msg("[EZ2 NavMesh] Saved full tile-cache navmesh to '%s' (%d tiles in %dx%d grid, tileSize=%.0f, %d jumps, %d cover hints baked, %d bound to polys)\n",
+			szModPath, actualLayerCount, gw, gh, tileWorldSize, (int)jumps.size(), nCover, boundHints);
 	}
 	else
 	{

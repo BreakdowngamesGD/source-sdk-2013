@@ -90,28 +90,34 @@ bool EZ2_NavShouldHandleNPC(CAI_BaseNPC* pNPC)
 		return false;
 
 	const Hull_t hull = pNPC->GetHullType();
-	const float width = NAI_Hull::Width(hull);
+	const EZ2_NavHull_t navHull = CEZ2_NavMeshManager::HullTypeToNavHull(hull);
 
-	const float fixedMax = ez2_nav_max_hull_width.GetFloat();
-	if (fixedMax > 0.0f)
-		return width <= fixedMax;
+	const dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh(navHull);
+	if (!pMesh)
+		pMesh = g_EZ2NavMeshManager.GetNavMesh(EZ2_NAV_HULL_MEDIUM);
 
-	// Compare against the agent the mesh was actually baked for
-	const dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
 	const dtMeshTile* pTile = pMesh ? pMesh->getTileAt(0, 0, 0) : NULL;
 	if (!pTile || !pTile->header)
 		return false;
 
+	const float width = NAI_Hull::Width(hull);
 	const float slack = ez2_nav_hull_slack.GetFloat();
 	return width <= pTile->header->walkableRadius * 2.0f + slack &&
 		NAI_Hull::Height(hull) <= pTile->header->walkableHeight + slack;
 }
 
-static AI_Waypoint_t* BuildRouteInternal(CAI_BaseNPC* pNPC, const Vector& vStart, const Vector& vEnd, float goalTolerance, bool bAllowJump, int nRetry = 0)
+static AI_Waypoint_t* BuildRouteInternal(CAI_BaseNPC* pNPC, const Vector& vStart, const Vector& vEnd, float goalTolerance, bool bAllowJump)
 {
-	dtNavMeshQuery* pQuery = g_EZ2NavMeshManager.GetNavMeshQuery();
-	dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
-	if (!pQuery || !pMesh || !pNPC) return NULL;
+	if (!pNPC) return NULL;
+	const EZ2_NavHull_t navHull = CEZ2_NavMeshManager::HullTypeToNavHull(pNPC->GetHullType());
+	dtNavMeshQuery* pQuery = g_EZ2NavMeshManager.GetNavMeshQuery(navHull);
+	dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh(navHull);
+	if (!pQuery || !pMesh)
+	{
+		pQuery = g_EZ2NavMeshManager.GetNavMeshQuery(EZ2_NAV_HULL_MEDIUM);
+		pMesh = g_EZ2NavMeshManager.GetNavMesh(EZ2_NAV_HULL_MEDIUM);
+	}
+	if (!pQuery || !pMesh) return NULL;
 
 	const int caps = pNPC->CapabilitiesGet();
 	CAI_Navigator* pNav = pNPC->GetNavigator();
@@ -283,11 +289,11 @@ static AI_Waypoint_t* BuildRouteInternal(CAI_BaseNPC* pNPC, const Vector& vStart
 	std::vector<EHANDLE> doneDoors;
 	for (int d = 0; d < polyCount; ++d)
 	{
-		const int idx = (int)pMesh->decodePolyIdPoly(polyPath[d]);
-		if (EZ2_NavGetDynState(idx) != EZ2_NAVDYN_DOOR)
+		const unsigned int ref = (unsigned int)polyPath[d];
+		if (EZ2_NavGetDynState(ref) != EZ2_NAVDYN_DOOR)
 			continue;
 
-		CBaseEntity* pDoor = EZ2_NavGetDoorForPoly(idx);
+		CBaseEntity* pDoor = EZ2_NavGetDoorForPoly(ref);
 		if (!pDoor || !FClassnameIs(pDoor, "prop_door_rotating"))
 			continue;
 
@@ -336,56 +342,11 @@ static AI_Waypoint_t* BuildRouteInternal(CAI_BaseNPC* pNPC, const Vector& vStart
 	for (int k = (int)inserts.size() - 1; k >= 0; --k)
 		wps.insert(wps.begin() + inserts[k].first, inserts[k].second);
 
-	// ---- goal (set before prop detours so the final leg to vEnd is also checked) ----
+	// ---- goal ----
 	WP_t& last = wps.back();
 	if (!bPartial && last.nav == NAV_GROUND)
 		last.pos = vEnd;
 	last.flags = bits_WP_TO_GOAL | ((last.nav == NAV_JUMP || last.nav == NAV_CLIMB) ? bits_WP_DONT_SIMPLIFY : 0);
-
-	// ---- detours around resting physics props (supports multiple props/corners per leg) ----
-	{
-		const float clearance = NAI_Hull::Width(pNPC->GetHullType()) * 0.5f + 4.0f;
-		Vector prev = vStart;
-		size_t i = 0;
-		int legDetours = 0;
-		while (i < wps.size())
-		{
-			std::vector<Vector> pts;
-			Vector blockC = vec3_origin; float blockR = 0.0f;
-			const int r = (wps[i].nav == NAV_GROUND && !(wps[i].flags & bits_WP_TO_DOOR) && legDetours < 8)
-				? EZ2_NavBuildCutoutDetour(prev, wps[i].pos, clearance, pts, &blockC, &blockR) : 0;
-
-			if (r < 0)
-			{
-				// Prop completely walls this leg off: block it briefly and repath
-				if (nRetry < 2)
-				{
-					EZ2_NavMarkBlocked(blockC, blockR + clearance, 3.0f);
-					return BuildRouteInternal(pNPC, vStart, vEnd, goalTolerance, bAllowJump, nRetry + 1);
-				}
-				// give up on detouring this leg; local nav will have to deal with it
-			}
-			else if (r > 0)
-			{
-				for (size_t k = 0; k < pts.size(); ++k)
-				{
-					SnapFloor(pts[k]);
-					WP_t d;
-					d.pos = pts[k];
-					d.flags = bits_WP_TO_DETOUR | bits_WP_DONT_SIMPLIFY;
-					wps.insert(wps.begin() + i + k, d);
-				}
-				prev = wps[i + pts.size() - 1].pos;
-				i += pts.size();
-				++legDetours;
-				continue;   // re-test the remainder of the leg (handles multiple props)
-			}
-
-			prev = wps[i].pos;
-			++i;
-			legDetours = 0;
-		}
-	}
 
 	// ---- chain ----
 	AI_Waypoint_t* pHead = NULL;

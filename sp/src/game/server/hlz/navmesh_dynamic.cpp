@@ -1,20 +1,21 @@
 //=============================================================================
 // navmesh_dynamic.cpp
 // Runtime state layered over the baked navmesh:
-//   - door state   -> per-poly CLEAR / DOOR (cost) / BLOCKED (impassable)
-//   - danger zones -> extra path cost near grenades etc.
-//   - hint state   -> CAI_Hint enabled/disabled mirrored onto baked hints
-//   - prop carves  -> resting physics props carved out of the floor (rebuilds mesh)
-//   - failed jumps -> off-mesh jump links an NPC couldn't make are skipped for a while
-// Works on both mesh types (full mesh has no baked doors at all).
+//   - door state      -> per-polyRef CLEAR / DOOR (cost) / BLOCKED (impassable)
+//   - danger zones    -> extra path cost near grenades etc.
+//   - hint state      -> CAI_Hint enabled/disabled mirrored onto baked hints
+//   - prop obstacles  -> resting physics props & solid dynamic props added as
+//                        dtTileCache box obstacles (dynamic tile rebuilds)
+//   - failed jumps    -> off-mesh jump links an NPC couldn't make are skipped
+// Works across multi-tile dtTileCache full meshes and solo _node.nav meshes.
 //=============================================================================
 #include "cbase.h"
 #include "NavMeshDynamic.h"
 #include "ai_basenpc.h"
 #include "NavMeshManager.h"
 #include "NavMeshBuilder_Node.h"   // EZ2_NAV_AREA_*
-//#include "NavMeshBuilder_Full.h"   // EZ2_NavRebuildCarved, EZ2_NavCarve_t
 #include "DetourNavMesh.h"
+#include "DetourTileCache.h"
 #include "DetourCommon.h"
 #include "ai_hint.h"
 #include "ai_dynamiclink.h"
@@ -23,31 +24,31 @@
 #include "ai_network.h"
 #include "basetoggle.h"
 #include "props.h"
+#include "collisionproperty.h"
 #include "igamesystem.h"
 #include "BasePropDoor.h"
 #include "NavMeshCover.h"
 #include <vector>
 #include <map>
-#include <algorithm>
+#include <float.h>
 #include "vphysics_interface.h"
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
 static ConVar ez2_nav_door_penalty("ez2_nav_door_penalty", "150", 0, "Path cost (~units of detour) for passing through a closed, openable door");
 static ConVar ez2_nav_func_door_blocks("ez2_nav_func_door_blocks", "1", 0, "1 = closed func_door/func_door_rotating are impassable (NPCs can't open them), 0 = treat like openable doors");
-static ConVar ez2_nav_prop_carve("ez2_nav_prop_carve", "1", 0, "Carve resting physics props out of the navmesh floor (rebuilds the tile)");
+static ConVar ez2_nav_prop_carve("ez2_nav_prop_carve", "1", 0, "Avoid resting physics props via dtTileCache dynamic obstacles");
 static ConVar ez2_nav_prop_carve_minheight("ez2_nav_prop_carve_minheight", "20", 0, "Resting physics props shorter than this (world AABB height) never count as nav obstacles");
 static ConVar ez2_nav_prop_carve_minmass("ez2_nav_prop_carve_minmass", "0", 0, "Resting physics props lighter than this (kg) never count as nav obstacles (0 = no mass filter)");
-// Footprints are the exact hull; inflation by the NPC radius happens in EZ2_NavBuildCutoutDetour
-static const float PROP_CARVE_SCALE = 1.0f;
+static ConVar ez2_nav_prop_carve_pad("ez2_nav_prop_carve_pad", "0", 0, "Extra horizontal padding (units, beyond baked walkableRadius) around dynamic prop obstacles");
 
 namespace
 {
 	struct DoorRec_t
 	{
-		EHANDLE          hDoor;
-		std::vector<int> polys;
-		bool             bMapped;
+		EHANDLE                hDoor;
+		std::vector<dtPolyRef> polys;
+		bool                   bMapped;
 		DoorRec_t() : bMapped(false) {}
 	};
 
@@ -56,6 +57,13 @@ namespace
 		Vector pos;
 		float  radius;
 		float  penalty;
+		float  expire;
+	};
+
+	struct BlockedZone_t
+	{
+		Vector pos;
+		float  radius;
 		float  expire;
 	};
 
@@ -69,6 +77,7 @@ namespace
 
 	static const int MAX_DANGERS = 32;
 	static const int MAX_FAILED_JUMPS = 64;
+	static const int MAX_BLOCKED_ZONES = 64;
 
 	// A jump link (either direction) that an NPC failed or couldn't make
 	struct FailedJump_t
@@ -78,27 +87,31 @@ namespace
 		float  expire;
 	};
 
-	struct PropBox_t
+	// Tracked dynamic obstacle registered with dtTileCache
+	struct PropObstacle_t
 	{
-		EHANDLE             hProp;
-		Vector              origin;
-		QAngle              angles;
-		std::vector<Vector> footprint;   // world XY, CCW, projected collision hull, z = base
-		float               radius;      // max distance from hull centroid to a hull vertex
-		PropBox_t() : origin(vec3_origin), angles(vec3_angle), radius(0.0f) {}
+		EHANDLE       hProp;
+		Vector        origin;
+		QAngle        angles;
+		dtObstacleRef obRef;
+		bool          bSeenThisPass;
+
+		PropObstacle_t() : origin(vec3_origin), angles(vec3_angle), obRef(0), bSeenThisPass(false) {}
 	};
 
 	static dtNavMesh* s_pMesh = NULL;
-	static std::vector<unsigned char>  s_PolyState;
-	static std::vector<DoorRec_t>      s_Doors;
-	static std::vector<Danger_t>       s_ManualDangers;
-	static std::vector<Danger_t>       s_AutoDangers;
-	static std::vector<FailedJump_t>   s_FailedJumps;
-	static std::vector<float>          s_PolyBlockUntil;
-	static std::map<CAI_DynamicLink*, std::vector<int> > s_LinkPolys;
-	static std::vector<PropBox_t>      s_PropBoxes;
-	static float                       s_flNextFast = 0.0f;
-	static float                       s_flNextHints = 0.0f;
+	static std::map<dtPolyRef, unsigned char>            s_PolyState;
+	static std::map<dtPolyRef, float>                    s_PolyBlockUntil;
+	static std::vector<BlockedZone_t>                    s_BlockedZones;
+	static std::vector<DoorRec_t>                        s_Doors;
+	static std::vector<Danger_t>                         s_ManualDangers;
+	static std::vector<Danger_t>                         s_AutoDangers;
+	static std::vector<FailedJump_t>                     s_FailedJumps;
+	static std::map<CAI_DynamicLink*, std::vector<dtPolyRef> > s_LinkPolys;
+	static std::vector<PropObstacle_t>                   s_PropObstacles;
+	static std::vector<PropObstacle_t>                   s_DynPropObstacles;
+	static float                                         s_flNextFast = 0.0f;
+	static float                                         s_flNextHints = 0.0f;
 
 	inline void DetourToSrc(const float* p, Vector& out)
 	{
@@ -107,57 +120,11 @@ namespace
 		out.z = p[1];
 	}
 
-	static float Cross2DXY(const Vector& o, const Vector& a, const Vector& b)
+	inline void SrcToDetour(const Vector& in, float out[3])
 	{
-		return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-	}
-
-	static bool PointInFootprint(const std::vector<Vector>& fp, const Vector& p)
-	{
-		const size_t n = fp.size();
-		for (size_t i = 0; i < n; ++i)
-		{
-			if (Cross2DXY(fp[i], fp[(i + 1) % n], p) < 0.0f)
-				return false;
-		}
-		return true;
-	}
-
-	static bool SegmentIntersectsFootprintXY(const Vector& a, const Vector& b, const std::vector<Vector>& fp)
-	{
-		const int n = static_cast<int>(fp.size());
-		if (n < 3)
-			return false;
-
-		if (PointInFootprint(fp, a) || PointInFootprint(fp, b))
-			return true;
-
-		const float dist = a.AsVector2D().DistTo(b.AsVector2D());
-		const int steps = clamp(static_cast<int>(ceilf(dist / 16.0f)), 4, 64);
-		for (int s = 1; s < steps; ++s)
-		{
-			const float t = static_cast<float>(s) / static_cast<float>(steps);
-			Vector p = a + (b - a) * t;
-			if (PointInFootprint(fp, p))
-				return true;
-		}
-
-		auto ccw = [](const Vector& p1, const Vector& p2, const Vector& p3) -> bool
-			{
-				return (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
-			};
-		auto segIntersect = [&](const Vector& p1, const Vector& p2, const Vector& q1, const Vector& q2) -> bool
-			{
-				return (ccw(p1, q1, q2) != ccw(p2, q1, q2)) && (ccw(p1, p2, q1) != ccw(p1, p2, q2));
-			};
-
-		for (int i = 0; i < n; ++i)
-		{
-			if (segIntersect(a, b, fp[i], fp[(i + 1) % n]))
-				return true;
-		}
-
-		return false;
+		out[0] = in.x;
+		out[1] = in.z;
+		out[2] = -in.y;
 	}
 
 	// True if a link between a and b (either direction) is currently blacklisted
@@ -198,9 +165,13 @@ namespace
 		return ez2_nav_func_door_blocks.GetBool() ? EZ2_NAVDYN_BLOCKED : EZ2_NAVDYN_DOOR;
 	}
 
-	// Which polys does the (closed) door footprint overlap? Done once per door.
-	void MapDoorPolys(const dtMeshTile* pTile, const Vector& mins, const Vector& maxs, std::vector<int>& out)
+	// Which polys does the (closed) door footprint overlap? Scanned across all tiles.
+	void MapDoorPolys(const dtNavMesh* pMesh, const Vector& mins, const Vector& maxs, std::vector<dtPolyRef>& out)
 	{
+		out.clear();
+		if (!pMesh)
+			return;
+
 		const float pad = 24.0f;
 		const float fp[12] =
 		{
@@ -210,66 +181,143 @@ namespace
 			mins.x - pad, 0.0f, -(maxs.y + pad)
 		};
 
-		for (int i = 0; i < pTile->header->polyCount; ++i)
+		const float dMinX = mins.x - pad, dMaxX = maxs.x + pad;
+		const float dMinZ = -(maxs.y + pad), dMaxZ = -(mins.y - pad);
+		const float dMinY = mins.z - 24.0f, dMaxY = maxs.z;
+
+		for (int t = 0; t < pMesh->getMaxTiles(); ++t)
 		{
-			const dtPoly* p = &pTile->polys[i];
-			if (p->getType() != DT_POLYTYPE_GROUND)
+			const dtMeshTile* pTile = pMesh->getTile(t);
+			if (!pTile || !pTile->header)
 				continue;
 
-			float pv[DT_VERTS_PER_POLYGON * 3];
-			float minX = FLT_MAX, maxX = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX, sumY = 0.0f;
-			for (int v = 0; v < p->vertCount; ++v)
+			if (pTile->header->bmax[0] < dMinX || pTile->header->bmin[0] > dMaxX ||
+				pTile->header->bmax[2] < dMinZ || pTile->header->bmin[2] > dMaxZ ||
+				pTile->header->bmax[1] < dMinY || pTile->header->bmin[1] > dMaxY)
 			{
-				const float* src = &pTile->verts[p->verts[v] * 3];
-				pv[v * 3 + 0] = src[0];
-				pv[v * 3 + 1] = src[1];
-				pv[v * 3 + 2] = src[2];
-				minX = MIN(minX, src[0]); maxX = MAX(maxX, src[0]);
-				minZ = MIN(minZ, src[2]); maxZ = MAX(maxZ, src[2]);
-				sumY += src[1];
+				continue;
 			}
 
-			const float cy = sumY / (float)p->vertCount;   // Detour Y == Source Z
-			if (cy < mins.z - 24.0f || cy > maxs.z)
-				continue;
+			const dtPolyRef base = pMesh->getPolyRefBase(pTile);
+			for (int i = 0; i < pTile->header->polyCount; ++i)
+			{
+				const dtPoly* p = &pTile->polys[i];
+				if (p->getType() != DT_POLYTYPE_GROUND)
+					continue;
 
-			// Huge polys spanning a doorway would penalise a whole room; skip them
-			if ((maxX - minX) > 256.0f || (maxZ - minZ) > 256.0f)
-				continue;
+				float pv[DT_VERTS_PER_POLYGON * 3];
+				float minX = FLT_MAX, maxX = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX, sumY = 0.0f;
+				for (int v = 0; v < p->vertCount; ++v)
+				{
+					const float* src = &pTile->verts[p->verts[v] * 3];
+					pv[v * 3 + 0] = src[0];
+					pv[v * 3 + 1] = src[1];
+					pv[v * 3 + 2] = src[2];
+					minX = MIN(minX, src[0]); maxX = MAX(maxX, src[0]);
+					minZ = MIN(minZ, src[2]); maxZ = MAX(maxZ, src[2]);
+					sumY += src[1];
+				}
 
-			if (dtOverlapPolyPoly2D(fp, 4, pv, p->vertCount))
-				out.push_back(i);
+				const float cy = sumY / (float)p->vertCount;   // Detour Y == Source Z
+				if (cy < dMinY || cy > dMaxY)
+					continue;
+
+				// Huge polys spanning a doorway would penalise a whole room; skip them
+				if ((maxX - minX) > 256.0f || (maxZ - minZ) > 256.0f)
+					continue;
+
+				if (dtOverlapPolyPoly2D(fp, 4, pv, p->vertCount))
+					out.push_back(base | (dtPolyRef)i);
+			}
 		}
 	}
 
 	// Polys of the node mesh that were baked as DYNLINK corridors along this link
-	void MapLinkPolys(const dtMeshTile* t, const Vector& a, const Vector& b, std::vector<int>& out)
+	void MapLinkPolys(const dtNavMesh* pMesh, const Vector& a, const Vector& b, std::vector<dtPolyRef>& out)
 	{
+		out.clear();
+		if (!pMesh)
+			return;
+
 		const float pa[3] = { a.x, a.z, -a.y }, pb[3] = { b.x, b.z, -b.y };
-		for (int i = 0; i < t->header->polyCount; ++i)
+		const float sMinX = MIN(pa[0], pb[0]) - 64.0f, sMaxX = MAX(pa[0], pb[0]) + 64.0f;
+		const float sMinZ = MIN(pa[2], pb[2]) - 64.0f, sMaxZ = MAX(pa[2], pb[2]) + 64.0f;
+
+		for (int ti = 0; ti < pMesh->getMaxTiles(); ++ti)
 		{
-			const dtPoly* p = &t->polys[i];
-			if (p->getType() != DT_POLYTYPE_GROUND || p->getArea() != EZ2_NAV_AREA_DYNLINK)
+			const dtMeshTile* t = pMesh->getTile(ti);
+			if (!t || !t->header)
 				continue;
 
-			float c[3] = { 0, 0, 0 };
-			for (int v = 0; v < p->vertCount; ++v)
-				for (int k = 0; k < 3; ++k)
-					c[k] += t->verts[p->verts[v] * 3 + k] / (float)p->vertCount;
+			if (t->header->bmax[0] < sMinX || t->header->bmin[0] > sMaxX ||
+				t->header->bmax[2] < sMinZ || t->header->bmin[2] > sMaxZ)
+			{
+				continue;
+			}
 
-			float tt;
-			if (dtDistancePtSegSqr2D(c, pa, pb, tt) > 48.0f * 48.0f)
-				continue;
-			if (fabsf(c[1] - (pa[1] + (pb[1] - pa[1]) * tt)) > 64.0f)
-				continue;
-			out.push_back(i);
+			const dtPolyRef base = pMesh->getPolyRefBase(t);
+			for (int i = 0; i < t->header->polyCount; ++i)
+			{
+				const dtPoly* p = &t->polys[i];
+				if (p->getType() != DT_POLYTYPE_GROUND || p->getArea() != EZ2_NAV_AREA_DYNLINK)
+					continue;
+
+				float c[3] = { 0, 0, 0 };
+				for (int v = 0; v < p->vertCount; ++v)
+					for (int k = 0; k < 3; ++k)
+						c[k] += t->verts[p->verts[v] * 3 + k] / (float)p->vertCount;
+
+				float tt;
+				if (dtDistancePtSegSqr2D(c, pa, pb, tt) > 48.0f * 48.0f)
+					continue;
+				if (fabsf(c[1] - (pa[1] + (pb[1] - pa[1]) * tt)) > 64.0f)
+					continue;
+				out.push_back(base | (dtPolyRef)i);
+			}
 		}
 	}
 
-	// Live state of info_node_link / link controllers: OFF (and not NPC-restricted) = impassable
-	void UpdateDynamicLinks(const dtMeshTile* pTile)
+	void ApplyBlockedZoneToMesh(const BlockedZone_t& z)
 	{
-		if (!g_pBigAINet)
+		dtNavMeshQuery* pQuery = g_EZ2NavMeshManager.GetNavMeshQuery();
+		if (!pQuery)
+			return;
+
+		const float c[3] = { z.pos.x, z.pos.z, -z.pos.y };
+		const float ext[3] = { z.radius, 48.0f, z.radius };
+		dtQueryFilter f;
+		dtPolyRef refs[32];
+		int n = 0;
+		if (dtStatusFailed(pQuery->queryPolygons(c, ext, &f, refs, &n, 32)))
+			return;
+
+		for (int i = 0; i < n; ++i)
+		{
+			std::map<dtPolyRef, float>::iterator it = s_PolyBlockUntil.find(refs[i]);
+			if (it == s_PolyBlockUntil.end() || it->second < z.expire)
+				s_PolyBlockUntil[refs[i]] = z.expire;
+		}
+	}
+
+	void RebuildBlockedPolys()
+	{
+		s_PolyBlockUntil.clear();
+		if (!gpGlobals)
+			return;
+		const float now = gpGlobals->curtime;
+		for (int i = (int)s_BlockedZones.size() - 1; i >= 0; --i)
+		{
+			if (s_BlockedZones[i].expire <= now)
+				s_BlockedZones.erase(s_BlockedZones.begin() + i);
+		}
+		for (size_t i = 0; i < s_BlockedZones.size(); ++i)
+			ApplyBlockedZoneToMesh(s_BlockedZones[i]);
+	}
+
+	// Live state of info_node_link / link controllers: OFF (and not NPC-restricted) = impassable
+	void UpdateDynamicLinks(const dtNavMesh* pMesh)
+	{
+		if (!g_pBigAINet || !pMesh)
 			return;
 
 		for (CAI_DynamicLink* p = CAI_DynamicLink::m_pAllDynamicLinks; p; p = p->m_pNextDynamicLink)
@@ -279,23 +327,19 @@ namespace
 			if (p->m_nSrcID == NO_NODE || p->m_nDestID == NO_NODE)
 				continue;
 
-			std::map<CAI_DynamicLink*, std::vector<int> >::iterator it = s_LinkPolys.find(p);
+			std::map<CAI_DynamicLink*, std::vector<dtPolyRef> >::iterator it = s_LinkPolys.find(p);
 			if (it == s_LinkPolys.end())
 			{
-				std::vector<int> polys;
+				std::vector<dtPolyRef> polys;
 				CAI_Node* a = g_pBigAINet->GetNode(p->m_nSrcID, false);
 				CAI_Node* b = g_pBigAINet->GetNode(p->m_nDestID, false);
 				if (a && b)
-					MapLinkPolys(pTile, a->GetOrigin(), b->GetOrigin(), polys);
+					MapLinkPolys(pMesh, a->GetOrigin(), b->GetOrigin(), polys);
 				it = s_LinkPolys.insert(std::make_pair(p, polys)).first;
 			}
 
 			for (size_t k = 0; k < it->second.size(); ++k)
-			{
-				const int idx = it->second[k];
-				if (idx < (int)s_PolyState.size())
-					s_PolyState[idx] = (unsigned char)EZ2_NAVDYN_BLOCKED;
-			}
+				s_PolyState[it->second[k]] = (unsigned char)EZ2_NAVDYN_BLOCKED;
 		}
 	}
 
@@ -318,237 +362,165 @@ namespace
 		return tr.DidHit() && tr.plane.normal.z > 0.7f;
 	}
 
-	// Andrew's monotone chain, XY only, returns CCW hull
-	static void HullXY(std::vector<Vector> pts, std::vector<Vector>& hull)
+	bool PoseClose(const PropObstacle_t& rec, CBaseEntity* pEnt)
 	{
-		hull.clear();
-		const size_t n = pts.size();
-		if (n < 3)
-			return;
-
-		std::sort(pts.begin(), pts.end(), [](const Vector& a, const Vector& b)
-			{
-				return a.x < b.x || (a.x == b.x && a.y < b.y);
-			});
-
-		hull.resize(2 * n);
-		size_t k = 0;
-		for (size_t i = 0; i < n; ++i)
-		{
-			while (k >= 2 && Cross2DXY(hull[k - 2], hull[k - 1], pts[i]) <= 0) --k;
-			hull[k++] = pts[i];
-		}
-		for (size_t i = n - 1, t = k + 1; i > 0; --i)
-		{
-			while (k >= t && Cross2DXY(hull[k - 2], hull[k - 1], pts[i - 1]) <= 0) --k;
-			hull[k++] = pts[i - 1];
-		}
-		hull.resize(k - 1);
+		if (rec.hProp.Get() != pEnt)
+			return false;
+		if (rec.origin.DistToSqr(pEnt->GetAbsOrigin()) > 1.0f)
+			return false;
+		const QAngle& ang = pEnt->GetAbsAngles();
+		return fabsf(AngleDiff(rec.angles.x, ang.x)) <= 2.0f &&
+			fabsf(AngleDiff(rec.angles.y, ang.y)) <= 2.0f &&
+			fabsf(AngleDiff(rec.angles.z, ang.z)) <= 2.0f;
 	}
 
-	// Footprint = projection of the prop's current collision hull onto the floor, scaled 1.1x.
-	// Uses the physics collide when available, otherwise the OBB.
-	static bool BuildPropFootprint(CBaseEntity* pEnt, PropBox_t& out)
+	// Computes an oriented box obstacle in Detour coordinates, inflated by walkableRadius
+	// horizontally (dtTileCache applies obstacles AFTER erosion) and padded in Z to catch floor spans.
+	bool AddPropBoxObstacle(dtTileCache* pTileCache, CBaseEntity* pEnt, dtObstacleRef* outRef)
 	{
-		const matrix3x4_t& mat = pEnt->EntityToWorldTransform();
-		std::vector<Vector> pts;
+		if (!pTileCache || !pEnt || !outRef)
+			return false;
 
-		IPhysicsObject* pPhys = pEnt->VPhysicsGetObject();
-		CPhysCollide* pCollide = pPhys ? const_cast<CPhysCollide*>(pPhys->GetCollide()) : NULL;
-		if (pCollide && physcollision)
+		*outRef = 0;
+		CCollisionProperty* pCol = pEnt->CollisionProp();
+		if (!pCol)
+			return false;
+
+		const Vector obbMin = pCol->OBBMins();
+		const Vector obbMax = pCol->OBBMaxs();
+		const Vector localHalf = (obbMax - obbMin) * 0.5f;
+		if (localHalf.x <= 0.5f || localHalf.y <= 0.5f || localHalf.z <= 0.5f)
+			return false;
+
+		Vector wmin, wmax;
+		pCol->WorldSpaceAABB(&wmin, &wmax);
+
+		const float zLow = wmin.z - 24.0f;
+		const float zHigh = wmax.z + 4.0f;
+		const float centerZ = 0.5f * (zLow + zHigh);
+		const float halfZ = 0.5f * (zHigh - zLow);
+
+		const dtTileCacheParams* pParams = pTileCache->getParams();
+		const float padXZ = (pParams ? pParams->walkableRadius : 16.0f) + MAX(0.0f, ez2_nav_prop_carve_pad.GetFloat());
+
+		const matrix3x4_t& colToWorld = pCol->CollisionToWorldTransform();
+		const QAngle ang = pCol->GetCollisionAngles();
+		const float pitch = fabsf(AngleNormalize(ang.x));
+		const float roll = fabsf(AngleNormalize(ang.z));
+
+		Vector srcCenter;
+		Vector srcHalfExt;
+		float yawDeg = ang.y;
+
+		if (pitch <= 5.0f && roll <= 5.0f)
 		{
-			Vector* pVerts = NULL;
-			const int nVerts = physcollision->CreateDebugMesh(pCollide, &pVerts);
-			for (int i = 0; i < nVerts && pVerts; ++i)
-			{
-				Vector w;
-				VectorTransform(pVerts[i], mat, w);
-				pts.push_back(w);
-			}
-			if (pVerts)
-				physcollision->DestroyDebugMesh(nVerts, pVerts);
+			const Vector localCenter = 0.5f * (obbMin + obbMax);
+			Vector worldCenter;
+			VectorTransform(localCenter, colToWorld, worldCenter);
+			srcCenter = Vector(worldCenter.x, worldCenter.y, centerZ);
+			srcHalfExt = Vector(localHalf.x + padXZ, localHalf.y + padXZ, halfZ);
 		}
-
-		if (pts.size() < 3)
+		else
 		{
-			const Vector mins = pEnt->CollisionProp()->OBBMins();
-			const Vector maxs = pEnt->CollisionProp()->OBBMaxs();
+			// Tilted prop: find minimum-area 2D oriented box enclosing all 8 OBB corners in XY
+			Vector corners[8];
 			for (int i = 0; i < 8; ++i)
 			{
-				const Vector c((i & 1) ? maxs.x : mins.x, (i & 2) ? maxs.y : mins.y, (i & 4) ? maxs.z : mins.z);
-				Vector w;
-				VectorTransform(c, mat, w);
-				pts.push_back(w);
+				const Vector lc((i & 1) ? obbMax.x : obbMin.x,
+					(i & 2) ? obbMax.y : obbMin.y,
+					(i & 4) ? obbMax.z : obbMin.z);
+				VectorTransform(lc, colToWorld, corners[i]);
 			}
-		}
 
-		float zMin = FLT_MAX;
-		for (size_t i = 0; i < pts.size(); ++i)
-			zMin = MIN(zMin, pts[i].z);
+			float bestArea = FLT_MAX;
+			float bestTheta = 0.0f;
+			float bestMinU = 0.0f, bestMaxU = 0.0f, bestMinV = 0.0f, bestMaxV = 0.0f;
 
-		std::vector<Vector> hull;
-		HullXY(pts, hull);
-		if (hull.size() < 3)
-			return false;
-
-		Vector c(0, 0, 0);
-		for (size_t i = 0; i < hull.size(); ++i)
-			c += hull[i];
-		c /= (float)hull.size();
-
-		out.footprint.clear();
-		out.radius = 0.0f;
-		for (size_t i = 0; i < hull.size(); ++i)
-		{
-			Vector p = c + (hull[i] - c) * PROP_CARVE_SCALE;
-			p.z = zMin;
-			out.footprint.push_back(p);
-			out.radius = MAX(out.radius, Vector(p.x - c.x, p.y - c.y, 0.0f).Length());
-		}
-		return true;
-	}
-
-	// True if p is on the floor under a resting prop's footprint
-	bool PointInPropBoxes(const Vector& p)
-	{
-		for (size_t i = 0; i < s_PropBoxes.size(); ++i)
-		{
-			const std::vector<Vector>& fp = s_PropBoxes[i].footprint;
-			if (fp.empty() || p.z < fp[0].z - 24.0f || p.z > fp[0].z + 24.0f)
-				continue;
-			if (PointInFootprint(fp, p))
-				return true;
-		}
-		return false;
-	}
-
-	// Poly is only hard-rejected if it is essentially all under props (centroid, every vertex and every edge midpoint)
-	static bool PolyFullyCovered(const dtMeshTile* tile, const dtPoly* poly)
-	{
-		Vector v[DT_VERTS_PER_POLYGON], cen(0, 0, 0);
-		const int n = poly->vertCount;
-		for (int i = 0; i < n; ++i)
-		{
-			DetourToSrc(&tile->verts[poly->verts[i] * 3], v[i]);
-			cen += v[i];
-		}
-		cen /= (float)n;
-		if (!PointInPropBoxes(cen))
-			return false;
-		for (int i = 0; i < n; ++i)
-		{
-			if (!PointInPropBoxes(v[i]) || !PointInPropBoxes((v[i] + v[(i + 1) % n]) * 0.5f))
-				return false;
-		}
-		return true;
-	}
-
-	// Estimated cost of walking a->b through a poly that a prop sits in: roughly the detour length
-	static float PropCrossPenalty(const Vector& a, const Vector& b)
-	{
-		float pen = 0.0f;
-		const Vector ab = b - a;
-		const float abLen2 = ab.x * ab.x + ab.y * ab.y;
-		for (size_t i = 0; i < s_PropBoxes.size(); ++i)
-		{
-			const PropBox_t& pb = s_PropBoxes[i];
-			if (pb.footprint.size() < 3) continue;
-			const float z = pb.footprint[0].z;
-			if (MAX(a.z, b.z) < z - 24.0f || MIN(a.z, b.z) > z + 24.0f) continue;
-
-			// cheap reject: segment further from the prop centre than its bounding radius
-			Vector c(0, 0, 0);
-			for (size_t k = 0; k < pb.footprint.size(); ++k) { c.x += pb.footprint[k].x; c.y += pb.footprint[k].y; }
-			c.x /= (float)pb.footprint.size(); c.y /= (float)pb.footprint.size();
-			float t = (abLen2 > 1e-4f) ? ((c.x - a.x) * ab.x + (c.y - a.y) * ab.y) / abLen2 : 0.0f;
-			t = clamp(t, 0.0f, 1.0f);
-			const float dx = a.x + ab.x * t - c.x, dy = a.y + ab.y * t - c.y;
-			if (dx * dx + dy * dy > (pb.radius + 1.0f) * (pb.radius + 1.0f)) continue;
-
-			if (SegmentIntersectsFootprintXY(a, b, pb.footprint))
-				pen += pb.radius * 3.0f;
-		}
-		return pen;
-	}
-
-	// Expands a CCW convex footprint outward by d (clamped miter)
-	static void InflateConvex(const std::vector<Vector>& fp, float d, std::vector<Vector>& out)
-	{
-		const size_t n = fp.size();
-		out.resize(n);
-		for (size_t i = 0; i < n; ++i)
-		{
-			const Vector& p0 = fp[(i + n - 1) % n]; const Vector& p1 = fp[i]; const Vector& p2 = fp[(i + 1) % n];
-			Vector e0 = p1 - p0, e1 = p2 - p1; e0.z = e1.z = 0;
-			VectorNormalize(e0); VectorNormalize(e1);
-			Vector m(e0.y + e1.y, -(e0.x + e1.x), 0);                 // sum of outward normals (CCW hull)
-			const float ml = VectorNormalize(m);
-			const Vector n0(e0.y, -e0.x, 0);
-			const float k = (ml > 0.1f) ? d / MAX(DotProduct(m, n0), 0.5f) : d;   // clamped miter
-			out[i] = p1 + m * k;
-			out[i].z = p1.z;
-		}
-	}
-
-	// Strict interior test: grazing an edge or touching a vertex counts as clear
-	static bool SegmentThroughConvex(const std::vector<Vector>& poly, const Vector& a, const Vector& b, float* pEnterT = NULL)
-	{
-		const size_t n = poly.size();
-		float t0 = 0.0f, t1 = 1.0f;
-		const float dx = b.x - a.x, dy = b.y - a.y;
-		for (size_t i = 0; i < n; ++i)
-		{
-			const Vector& p = poly[i]; const Vector& q = poly[(i + 1) % n];
-			float ex = q.x - p.x, ey = q.y - p.y;
-			const float len = sqrtf(ex * ex + ey * ey);
-			if (len < 1e-3f) continue;
-			ex /= len; ey /= len;
-			const float fa = ex * (a.y - p.y) - ey * (a.x - p.x);     // > 0 inside
-			const float fd = ex * dy - ey * dx;
-			if (fabsf(fd) < 1e-4f)
+			for (int k = 0; k < 16; ++k)
 			{
-				if (fa <= 0.05f) return false;
-				continue;
+				const float theta = (k * M_PI * 0.5f) / 16.0f;
+				const float ux = cosf(theta), uy = sinf(theta);
+				const float vx = -uy, vy = ux;
+
+				float minU = FLT_MAX, maxU = -FLT_MAX, minV = FLT_MAX, maxV = -FLT_MAX;
+				for (int c = 0; c < 8; ++c)
+				{
+					const float u = corners[c].x * ux + corners[c].y * uy;
+					const float v = corners[c].x * vx + corners[c].y * vy;
+					minU = MIN(minU, u); maxU = MAX(maxU, u);
+					minV = MIN(minV, v); maxV = MAX(maxV, v);
+				}
+
+				const float area = (maxU - minU) * (maxV - minV);
+				if (area < bestArea)
+				{
+					bestArea = area;
+					bestTheta = theta;
+					bestMinU = minU; bestMaxU = maxU;
+					bestMinV = minV; bestMaxV = maxV;
+				}
 			}
-			const float t = -fa / fd;
-			if (fd > 0.0f) t0 = MAX(t0, t); else t1 = MIN(t1, t);
-			if (t1 - t0 <= 1e-3f) return false;
+
+			const float cu = 0.5f * (bestMinU + bestMaxU);
+			const float cv = 0.5f * (bestMinV + bestMaxV);
+			const float ux = cosf(bestTheta), uy = sinf(bestTheta);
+			srcCenter = Vector(ux * cu - uy * cv, uy * cu + ux * cv, centerZ);
+			srcHalfExt = Vector(0.5f * (bestMaxU - bestMinU) + padXZ,
+				0.5f * (bestMaxV - bestMinV) + padXZ,
+				halfZ);
+			yawDeg = RAD2DEG(bestTheta);
 		}
-		if (pEnterT) *pEnterT = t0;
-		return true;
+
+		float dtCenter[3] = { srcCenter.x, srcCenter.z, -srcCenter.y };
+		float dtHalf[3] = { srcHalfExt.x, srcHalfExt.z, srcHalfExt.y };
+
+		// Skip adding obstacles outside the tile-cache grid (prevents orphaned obstacle slots)
+		const float maxr = 1.41f * MAX(dtHalf[0], dtHalf[2]);
+		const float qmin[3] = { dtCenter[0] - maxr, dtCenter[1] - dtHalf[1], dtCenter[2] - maxr };
+		const float qmax[3] = { dtCenter[0] + maxr, dtCenter[1] + dtHalf[1], dtCenter[2] + maxr };
+		dtCompressedTileRef hitTiles[1];
+		int nHit = 0;
+		if (dtStatusFailed(pTileCache->queryTiles(qmin, qmax, hitTiles, &nHit, 1)) || nHit <= 0)
+			return false;
+
+		return dtStatusSucceed(pTileCache->addBoxObstacle(dtCenter, dtHalf, DEG2RAD(yawDeg), outRef)) && (*outRef != 0);
 	}
 
-	static bool PointOnNavMesh(const Vector& p)
+	bool UpdatePropObstacles(dtTileCache* pTileCache)
 	{
-		dtNavMeshQuery* q = g_EZ2NavMeshManager.GetNavMeshQuery();
-		if (!q) return true;
-		const float c[3] = { p.x, p.z, -p.y }, ext[3] = { 16.0f, 48.0f, 16.0f };
-		dtQueryFilter f; dtPolyRef ref = 0; float nearest[3] = { 0, 0, 0 };
-		return dtStatusSucceed(q->findNearestPoly(c, ext, &f, &ref, nearest)) && ref &&
-			(Square(nearest[0] - c[0]) + Square(nearest[2] - c[2])) < Square(12.0f);
-	}
+		if (!pTileCache)
+			return false;
 
-	static Vector FootprintCentroid(const std::vector<Vector>& fp)
-	{
-		Vector c(0, 0, fp.empty() ? 0.0f : fp[0].z);
-		for (size_t k = 0; k < fp.size(); ++k) { c.x += fp[k].x; c.y += fp[k].y; }
-		if (!fp.empty()) { c.x /= (float)fp.size(); c.y /= (float)fp.size(); }
-		return c;
-	}
+		bool bAnyRebuilt = false;
+		int pendingOps = 0;
 
-	static bool PoseMatches(const PropBox_t& b, CBaseEntity* pEnt)
-	{
-		return b.hProp.Get() == pEnt &&
-			b.origin.DistToSqr(pEnt->GetAbsOrigin()) < 0.25f &&
-			fabsf(b.angles.x - pEnt->GetAbsAngles().x) < 0.5f &&
-			fabsf(b.angles.y - pEnt->GetAbsAngles().y) < 0.5f &&
-			fabsf(b.angles.z - pEnt->GetAbsAngles().z) < 0.5f;
-	}
+		auto FlushBatchIfNeeded = [&](bool bForce)
+			{
+				if ((bForce && pendingOps > 0) || pendingOps >= 32)
+				{
+					bool bStepRebuilt = false;
+					g_EZ2NavMeshManager.FlushTileCache(&bStepRebuilt);
+					if (bStepRebuilt)
+						bAnyRebuilt = true;
+					pendingOps = 0;
+				}
+			};
 
-	// Rebuilds the box list each tick. Footprints are reused while a prop's pose is unchanged.
-	void UpdatePropCutouts()
-	{
-		std::vector<PropBox_t> next;
+		// Prune destroyed dynamic-prop obstacles
+		for (int i = (int)s_DynPropObstacles.size() - 1; i >= 0; --i)
+		{
+			if (!s_DynPropObstacles[i].hProp.Get())
+			{
+				pTileCache->removeObstacle(s_DynPropObstacles[i].obRef);
+				++pendingOps;
+				s_DynPropObstacles.erase(s_DynPropObstacles.begin() + i);
+				FlushBatchIfNeeded(false);
+			}
+		}
+
+		for (size_t i = 0; i < s_PropObstacles.size(); ++i)
+			s_PropObstacles[i].bSeenThisPass = false;
+
 		if (ez2_nav_prop_carve.GetBool())
 		{
 			static const char* s_PropClasses[] =
@@ -578,46 +550,107 @@ namespace
 					if (!PropIsAtRest(pEnt))
 						continue;
 
-					PropBox_t b;
-					bool bReused = false;
-					for (size_t k = 0; k < s_PropBoxes.size() && !bReused; ++k)
+					int existingIdx = -1;
+					for (size_t k = 0; k < s_PropObstacles.size(); ++k)
 					{
-						if (PoseMatches(s_PropBoxes[k], pEnt))
+						if (s_PropObstacles[k].hProp.Get() == pEnt)
 						{
-							b = s_PropBoxes[k];
-							bReused = true;
+							existingIdx = (int)k;
+							break;
 						}
 					}
 
-					if (!bReused)
+					if (existingIdx >= 0)
 					{
-						b.hProp = pEnt;
-						b.origin = pEnt->GetAbsOrigin();
-						b.angles = pEnt->GetAbsAngles();
-						if (!BuildPropFootprint(pEnt, b))
+						PropObstacle_t& rec = s_PropObstacles[existingIdx];
+						if (PoseClose(rec, pEnt))
+						{
+							rec.bSeenThisPass = true;
 							continue;
+						}
+
+						pTileCache->removeObstacle(rec.obRef);
+						++pendingOps;
+						FlushBatchIfNeeded(false);
+
+						dtObstacleRef newRef = 0;
+						if (AddPropBoxObstacle(pTileCache, pEnt, &newRef))
+						{
+							rec.origin = pEnt->GetAbsOrigin();
+							rec.angles = pEnt->GetAbsAngles();
+							rec.obRef = newRef;
+							rec.bSeenThisPass = true;
+							++pendingOps;
+							FlushBatchIfNeeded(false);
+						}
+						else
+						{
+							s_PropObstacles.erase(s_PropObstacles.begin() + existingIdx);
+						}
 					}
-					next.push_back(b);
+					else
+					{
+						dtObstacleRef newRef = 0;
+						if (AddPropBoxObstacle(pTileCache, pEnt, &newRef))
+						{
+							PropObstacle_t rec;
+							rec.hProp = pEnt;
+							rec.origin = pEnt->GetAbsOrigin();
+							rec.angles = pEnt->GetAbsAngles();
+							rec.obRef = newRef;
+							rec.bSeenThisPass = true;
+							s_PropObstacles.push_back(rec);
+							++pendingOps;
+							FlushBatchIfNeeded(false);
+						}
+					}
 				}
 			}
 		}
-		s_PropBoxes.swap(next);
+
+		// Remove obstacles for props that woke up, moved, broke, or when ez2_nav_prop_carve == 0
+		for (int i = (int)s_PropObstacles.size() - 1; i >= 0; --i)
+		{
+			if (!s_PropObstacles[i].bSeenThisPass)
+			{
+				pTileCache->removeObstacle(s_PropObstacles[i].obRef);
+				s_PropObstacles.erase(s_PropObstacles.begin() + i);
+				++pendingOps;
+				FlushBatchIfNeeded(false);
+			}
+		}
+
+		FlushBatchIfNeeded(true);
+		return bAnyRebuilt;
 	}
 
-	void UpdateDoors(dtNavMesh* pMesh)
+	void UpdateDoors(dtNavMesh* pMesh, bool bForceRemap)
 	{
-		const dtMeshTile* pTile = static_cast<const dtNavMesh*>(pMesh)->getTile(0);
-		if (!pTile || !pTile->header)
+		if (!pMesh)
 			return;
 
 		if (pMesh != s_pMesh)
 		{
 			s_pMesh = pMesh;
 			s_Doors.clear();
-			s_PolyState.assign(pTile->header->polyCount, 0);
-			s_PolyBlockUntil.assign(pTile->header->polyCount, 0.0f);
+			s_PolyState.clear();
+			s_PolyBlockUntil.clear();
+			s_BlockedZones.clear();
 			s_LinkPolys.clear();
 			s_FailedJumps.clear();   // new mesh: old link positions may no longer exist
+			s_PropObstacles.clear();
+			s_DynPropObstacles.clear();
+			bForceRemap = true;
+		}
+		else if (bForceRemap)
+		{
+			for (size_t i = 0; i < s_Doors.size(); ++i)
+			{
+				s_Doors[i].bMapped = false;
+				s_Doors[i].polys.clear();
+			}
+			s_LinkPolys.clear();
+			RebuildBlockedPolys();
 		}
 
 		for (int i = (int)s_Doors.size() - 1; i >= 0; --i)
@@ -645,7 +678,7 @@ namespace
 			}
 		}
 
-		std::fill(s_PolyState.begin(), s_PolyState.end(), (unsigned char)0);
+		s_PolyState.clear();
 
 		for (size_t i = 0; i < s_Doors.size(); ++i)
 		{
@@ -663,18 +696,19 @@ namespace
 			{
 				Vector mins, maxs;
 				pDoor->CollisionProp()->WorldSpaceSurroundingBounds(&mins, &maxs);
-				MapDoorPolys(pTile, mins, maxs, rec.polys);
+				MapDoorPolys(pMesh, mins, maxs, rec.polys);
 				rec.bMapped = true;
 			}
 
 			for (size_t k = 0; k < rec.polys.size(); ++k)
 			{
-				const int idx = rec.polys[k];
-				if (idx < (int)s_PolyState.size() && s_PolyState[idx] < state)
-					s_PolyState[idx] = (unsigned char)state;
+				const dtPolyRef ref = rec.polys[k];
+				std::map<dtPolyRef, unsigned char>::iterator it = s_PolyState.find(ref);
+				if (it == s_PolyState.end() || it->second < (unsigned char)state)
+					s_PolyState[ref] = (unsigned char)state;
 			}
 		}
-		UpdateDynamicLinks(pTile);
+		UpdateDynamicLinks(pMesh);
 	}
 
 	void UpdateDangers()
@@ -766,21 +800,45 @@ namespace
 	{
 		s_pMesh = NULL;
 		s_PolyState.clear();
+		s_PolyBlockUntil.clear();
+		s_BlockedZones.clear();
 		s_Doors.clear();
 		s_ManualDangers.clear();
 		s_AutoDangers.clear();
 		s_FailedJumps.clear();
 		s_flNextFast = 0.0f;
 		s_flNextHints = 0.0f;
-		s_PolyBlockUntil.clear();
 		s_LinkPolys.clear();
-		s_PropBoxes.clear();
+		s_PropObstacles.clear();
+		s_DynPropObstacles.clear();
 	}
 } // end anonymous namespace
 
 //-----------------------------------------------------------------------------
 // Public API
 //-----------------------------------------------------------------------------
+bool EZ2_NavIsPointWalkable(const Vector& p, float maxDistXZ)
+{
+	dtNavMeshQuery* q = g_EZ2NavMeshManager.GetNavMeshQuery();
+	if (!q)
+		return true;
+
+	const float c[3] = { p.x, p.z, -p.y };
+	const float ext[3] = { MAX(maxDistXZ, 16.0f), 48.0f, MAX(maxDistXZ, 16.0f) };
+	dtQueryFilter f;
+	dtPolyRef ref = 0;
+	float nearest[3] = { 0, 0, 0 };
+	if (dtStatusFailed(q->findNearestPoly(c, ext, &f, &ref, nearest)) || !ref)
+		return false;
+
+	const float dx = nearest[0] - c[0];
+	const float dz = nearest[2] - c[2];
+	if ((dx * dx + dz * dz) > (maxDistXZ * maxDistXZ))
+		return false;
+
+	return (EZ2_NavGetDynState((unsigned int)ref) != EZ2_NAVDYN_BLOCKED);
+}
+
 void EZ2_NavUpdatePropObstacle(CBaseEntity* pProp)
 {
 	if (!pProp || !gpGlobals)
@@ -790,6 +848,88 @@ void EZ2_NavUpdatePropObstacle(CBaseEntity* pProp)
 		return;
 
 	const bool bShouldBlock = !pProp->IsEffectActive(EF_NODRAW) && !pProp->IsSolidFlagSet(FSOLID_NOT_SOLID);
+
+	dtTileCache* pTileCache = g_EZ2NavMeshManager.GetTileCache();
+	dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
+	if (pTileCache && pMesh)
+	{
+		if (pMesh != s_pMesh)
+			UpdateDoors(pMesh, true);
+
+		int idx = -1;
+		for (size_t i = 0; i < s_DynPropObstacles.size(); ++i)
+		{
+			if (s_DynPropObstacles[i].hProp.Get() == pProp)
+			{
+				idx = (int)i;
+				break;
+			}
+		}
+
+		bool bChanged = false;
+		if (!bShouldBlock)
+		{
+			if (idx >= 0)
+			{
+				pTileCache->removeObstacle(s_DynPropObstacles[idx].obRef);
+				s_DynPropObstacles.erase(s_DynPropObstacles.begin() + idx);
+				bChanged = true;
+			}
+		}
+		else
+		{
+			Vector pmin, pmax;
+			pProp->CollisionProp()->WorldSpaceAABB(&pmin, &pmax);
+			const float maxXY = MAX(pmax.x - pmin.x, pmax.y - pmin.y) * 0.5f;
+			if (maxXY >= 16.0f && (pmax.z - pmin.z) >= ez2_nav_prop_carve_minheight.GetFloat())
+			{
+				if (idx >= 0)
+				{
+					if (!PoseClose(s_DynPropObstacles[idx], pProp))
+					{
+						pTileCache->removeObstacle(s_DynPropObstacles[idx].obRef);
+						dtObstacleRef newRef = 0;
+						if (AddPropBoxObstacle(pTileCache, pProp, &newRef))
+						{
+							s_DynPropObstacles[idx].origin = pProp->GetAbsOrigin();
+							s_DynPropObstacles[idx].angles = pProp->GetAbsAngles();
+							s_DynPropObstacles[idx].obRef = newRef;
+						}
+						else
+						{
+							s_DynPropObstacles.erase(s_DynPropObstacles.begin() + idx);
+						}
+						bChanged = true;
+					}
+				}
+				else
+				{
+					dtObstacleRef newRef = 0;
+					if (AddPropBoxObstacle(pTileCache, pProp, &newRef))
+					{
+						PropObstacle_t rec;
+						rec.hProp = pProp;
+						rec.origin = pProp->GetAbsOrigin();
+						rec.angles = pProp->GetAbsAngles();
+						rec.obRef = newRef;
+						s_DynPropObstacles.push_back(rec);
+						bChanged = true;
+					}
+				}
+			}
+		}
+
+		if (bChanged)
+		{
+			bool bRebuilt = false;
+			g_EZ2NavMeshManager.FlushTileCache(&bRebuilt);
+			if (bRebuilt)
+				UpdateDoors(pMesh, true);
+		}
+		return;
+	}
+
+	// Solo _node.nav fallback (no dtTileCache)
 	if (!bShouldBlock)
 		return;
 
@@ -827,156 +967,62 @@ void EZ2_NavCollectDynamicCoverAroundOrigin(const Vector& origin, float radius, 
 	}
 }
 
-int EZ2_NavGetDynState(int polyIndex)
+int EZ2_NavGetDynState(unsigned int polyRef)
 {
-	if (polyIndex < 0)
+	if (!polyRef)
 		return EZ2_NAVDYN_CLEAR;
-	if (polyIndex < (int)s_PolyBlockUntil.size() && s_PolyBlockUntil[polyIndex] > gpGlobals->curtime)
-		return EZ2_NAVDYN_BLOCKED;
-	return (polyIndex < (int)s_PolyState.size()) ? s_PolyState[polyIndex] : EZ2_NAVDYN_CLEAR;
-}
 
-bool EZ2_NavPointInPropCutout(const Vector& p)
-{
-	return PointInPropBoxes(p);
-}
-
-void EZ2_NavGetPropCutoutFootprints(std::vector<std::vector<Vector> >& out)
-{
-	out.clear();
-	for (size_t i = 0; i < s_PropBoxes.size(); ++i)
-		out.push_back(s_PropBoxes[i].footprint);
-}
-
-// 0 = leg clear, 1 = out[] holds waypoints (excluding a, b), -1 = blocked, no way around
-int EZ2_NavBuildCutoutDetour(const Vector& a, const Vector& b, float clearance, std::vector<Vector>& out, Vector* pBlockCenter, float* pBlockRadius)
-{
-	out.clear();
-	if (s_PropBoxes.empty())
-		return 0;
-
-	int best = -1; float bestT = FLT_MAX; std::vector<Vector> P, bestP;
-	for (size_t i = 0; i < s_PropBoxes.size(); ++i)
+	if (!s_PolyBlockUntil.empty() && gpGlobals)
 	{
-		const std::vector<Vector>& fp = s_PropBoxes[i].footprint;
-		if (fp.size() < 3) continue;
-		const float z = fp[0].z;
-		if (MAX(a.z, b.z) < z - 24.0f || MIN(a.z, b.z) > z + 36.0f) continue;
-
-		// If an endpoint already sits inside the inflated footprint no wrap-around can clear it,
-		// so shrink the inflation for this prop until both endpoints are outside (or give up on it).
-		static const float s_Scales[] = { 1.0f, 0.5f, 0.1f };
-		bool bUsable = false;
-		for (int s = 0; s < ARRAYSIZE(s_Scales) && !bUsable; ++s)
-		{
-			InflateConvex(fp, clearance * s_Scales[s], P);
-			bUsable = !PointInFootprint(P, a) && !PointInFootprint(P, b);
-		}
-		if (!bUsable) continue;
-
-		float t;
-		if (SegmentThroughConvex(P, a, b, &t) && t < bestT) { bestT = t; best = (int)i; bestP = P; }
-	}
-	if (best < 0) return 0;
-
-	Vector dir = b - a; dir.z = 0;
-	VectorNormalize(dir);
-	float bestLen = FLT_MAX;
-	for (int side = -1; side <= 1; side += 2)
-	{
-		std::vector<Vector> chain, pts;
-		for (size_t k = 0; k < bestP.size(); ++k)
-		{
-			const Vector r = bestP[k] - a;
-			if ((dir.x * r.y - dir.y * r.x) * side > 0.0f)
-				chain.push_back(bestP[k]);
-		}
-		if (chain.empty()) continue;
-		std::sort(chain.begin(), chain.end(), [&](const Vector& l, const Vector& r)
-			{ return DotProduct(l - a, dir) < DotProduct(r - a, dir); });
-
-		Vector p = a;
-		size_t i = 0;
-		while (SegmentThroughConvex(bestP, p, b) && i < chain.size() && pts.size() < 8)
-		{
-			size_t j = i;                                             // fallback: take the next vertex
-			for (size_t k = chain.size(); k-- > i; )
-				if (!SegmentThroughConvex(bestP, p, chain[k])) { j = k; break; }
-			pts.push_back(chain[j]);
-			p = chain[j];
-			i = j + 1;
-		}
-		if (SegmentThroughConvex(bestP, p, b)) continue;
-
-		bool bOk = true; float len = 0.0f; Vector prev = a;
-		for (size_t k = 0; k < pts.size(); ++k)
-		{
-			if (!PointOnNavMesh(pts[k])) { bOk = false; break; }
-			len += prev.AsVector2D().DistTo(pts[k].AsVector2D());
-			prev = pts[k];
-		}
-		if (!bOk) continue;
-		len += prev.AsVector2D().DistTo(b.AsVector2D());
-		if (len < bestLen) { bestLen = len; out = pts; }
+		std::map<dtPolyRef, float>::const_iterator itB = s_PolyBlockUntil.find((dtPolyRef)polyRef);
+		if (itB != s_PolyBlockUntil.end() && itB->second > gpGlobals->curtime)
+			return EZ2_NAVDYN_BLOCKED;
 	}
 
-	if (!out.empty()) return 1;
-	if (pBlockCenter) *pBlockCenter = FootprintCentroid(s_PropBoxes[best].footprint);
-	if (pBlockRadius) *pBlockRadius = s_PropBoxes[best].radius;
-	return -1;
-}
-
-// Legacy single-point API, kept so any other callers still link: returns the first wrap-around waypoint
-bool EZ2_NavFindCutoutDetour(const Vector& a, const Vector& b, float clearance, Vector& outPt)
-{
-	std::vector<Vector> pts;
-	if (EZ2_NavBuildCutoutDetour(a, b, clearance, pts, NULL, NULL) > 0 && !pts.empty())
+	if (!s_PolyState.empty())
 	{
-		outPt = pts[0];
-		return true;
+		std::map<dtPolyRef, unsigned char>::const_iterator itS = s_PolyState.find((dtPolyRef)polyRef);
+		if (itS != s_PolyState.end())
+			return itS->second;
 	}
-	return false;
+
+	return EZ2_NAVDYN_CLEAR;
 }
 
-CBaseEntity* EZ2_NavGetDoorForPoly(int polyIndex)
+CBaseEntity* EZ2_NavGetDoorForPoly(unsigned int polyRef)
 {
+	if (!polyRef)
+		return NULL;
+
 	for (size_t i = 0; i < s_Doors.size(); ++i)
 	{
 		CBaseEntity* pDoor = s_Doors[i].hDoor.Get();
 		if (!pDoor || !s_Doors[i].bMapped || GetDoorBlockState(pDoor) != EZ2_NAVDYN_DOOR)
 			continue;
 		for (size_t k = 0; k < s_Doors[i].polys.size(); ++k)
-			if (s_Doors[i].polys[k] == polyIndex)
+		{
+			if (s_Doors[i].polys[k] == (dtPolyRef)polyRef)
 				return pDoor;
+		}
 	}
 	return NULL;
 }
 
 void EZ2_NavMarkBlocked(const Vector& pos, float radius, float duration)
 {
-	dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
-	dtNavMeshQuery* pQuery = g_EZ2NavMeshManager.GetNavMeshQuery();
-	const dtMeshTile* pTile = pMesh ? static_cast<const dtNavMesh*>(pMesh)->getTile(0) : NULL;
-	if (!pQuery || !pTile || !pTile->header)
+	if (!gpGlobals || !g_EZ2NavMeshManager.GetNavMeshQuery())
 		return;
 
-	if ((int)s_PolyBlockUntil.size() != pTile->header->polyCount)
-		s_PolyBlockUntil.assign(pTile->header->polyCount, 0.0f);
+	if ((int)s_BlockedZones.size() >= MAX_BLOCKED_ZONES)
+		s_BlockedZones.erase(s_BlockedZones.begin());
 
-	const float c[3] = { pos.x, pos.z, -pos.y };
-	const float ext[3] = { radius, 48.0f, radius };
-	dtQueryFilter f;
-	dtPolyRef refs[16];
-	int n = 0;
-	if (dtStatusFailed(pQuery->queryPolygons(c, ext, &f, refs, &n, 16)))
-		return;
+	BlockedZone_t z;
+	z.pos = pos;
+	z.radius = radius;
+	z.expire = gpGlobals->curtime + duration;
+	s_BlockedZones.push_back(z);
 
-	for (int i = 0; i < n; ++i)
-	{
-		const int idx = (int)pMesh->decodePolyIdPoly(refs[i]);
-		if (idx < (int)s_PolyBlockUntil.size())
-			s_PolyBlockUntil[idx] = gpGlobals->curtime + duration;
-	}
+	ApplyBlockedZoneToMesh(z);
 }
 
 // Blacklists one jump link (matched in either direction) so path queries skip it until it expires.
@@ -1019,10 +1065,7 @@ void EZ2_NavMarkJumpFailed(const Vector& a, const Vector& b, float duration)
 
 int EZ2_NavGetDynStateByRef(unsigned int polyRef)
 {
-	dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
-	if (!pMesh || !polyRef)
-		return EZ2_NAVDYN_CLEAR;
-	return EZ2_NavGetDynState((int)pMesh->decodePolyIdPoly((dtPolyRef)polyRef));
+	return EZ2_NavGetDynState(polyRef);
 }
 
 void EZ2_NavAddDanger(const Vector& pos, float radius, float duration, float penalty)
@@ -1044,8 +1087,8 @@ void EZ2_NavAddDanger(const Vector& pos, float radius, float duration, float pen
 CEZ2_NavFilter::CEZ2_NavFilter(bool bCanOpenDoors, bool bCanJump, CAI_BaseNPC* pNPC, bool bCanClimb)
 	: m_bCanOpenDoors(bCanOpenDoors)
 	, m_bCanJump(bCanJump)
-	, m_pNPC(pNPC)
 	, m_bCanClimb(bCanClimb)
+	, m_pNPC(pNPC)
 {
 	setAreaCost(EZ2_NAV_AREA_DYNLINK, 3.0f);
 	setAreaCost(EZ2_NAV_AREA_JUMP, 2.0f);
@@ -1085,13 +1128,10 @@ bool CEZ2_NavFilter::passFilter(const dtPolyRef ref, const dtMeshTile* tile, con
 		}
 	}
 
-	const int state = EZ2_NavGetDynState((int)(poly - tile->polys));
+	const int state = EZ2_NavGetDynState((unsigned int)ref);
 	if (state == EZ2_NAVDYN_BLOCKED)
 		return false;
 	if (state == EZ2_NAVDYN_DOOR && !m_bCanOpenDoors)
-		return false;
-
-	if (!s_PropBoxes.empty() && !bOffMesh && PolyFullyCovered(tile, poly))
 		return false;
 
 	return true;
@@ -1104,7 +1144,7 @@ float CEZ2_NavFilter::getCost(const float* pa, const float* pb,
 {
 	float cost = dtQueryFilter::getCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
 
-	if (curTile && curPoly && EZ2_NavGetDynState((int)(curPoly - curTile->polys)) == EZ2_NAVDYN_DOOR)
+	if (curTile && curPoly && EZ2_NavGetDynState((unsigned int)curRef) == EZ2_NAVDYN_DOOR)
 		cost += ez2_nav_door_penalty.GetFloat();
 
 	if (!s_ManualDangers.empty() || !s_AutoDangers.empty())
@@ -1126,14 +1166,6 @@ float CEZ2_NavFilter::getCost(const float* pa, const float* pb,
 		}
 	}
 
-	if (!s_PropBoxes.empty() && curPoly && curPoly->getType() != DT_POLYTYPE_OFFMESH_CONNECTION)
-	{
-		Vector sa, sb;
-		DetourToSrc(pa, sa);
-		DetourToSrc(pb, sb);
-		cost += PropCrossPenalty(sa, sb);
-	}
-
 	return cost;
 }
 
@@ -1152,14 +1184,20 @@ public:
 		if (!g_EZ2NavMeshManager.IsReady())
 			return;
 
+		dtNavMesh* pMesh = g_EZ2NavMeshManager.GetNavMesh();
 		const float now = gpGlobals->curtime;
 
 		if (now >= s_flNextFast)
 		{
 			s_flNextFast = now + 0.25f;
-			// Carve first: a rebuild replaces the tile, so door and link polys must be mapped after it
-			UpdatePropCutouts();
-			UpdateDoors(g_EZ2NavMeshManager.GetNavMesh());
+
+			// Ensure per-map state is reset if a fresh mesh was loaded/rebuilt before polling props
+			if (pMesh != s_pMesh)
+				UpdateDoors(pMesh, true);
+
+			// Update dtTileCache obstacles first; any rebuilt tiles must remap door & link polyRefs
+			const bool bTilesRebuilt = UpdatePropObstacles(g_EZ2NavMeshManager.GetTileCache());
+			UpdateDoors(pMesh, bTilesRebuilt);
 			UpdateDangers();
 		}
 

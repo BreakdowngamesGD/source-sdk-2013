@@ -12,6 +12,10 @@
 class dtNavMesh;
 class dtNavMeshQuery;
 class dtQueryFilter;
+class dtTileCache;
+struct dtTileCacheAlloc;
+struct dtTileCacheCompressor;
+struct dtTileCacheMeshProcess;
 class CBaseEntity;
 
 enum EZ2_NavMode_t
@@ -25,6 +29,14 @@ enum EZ2_NavProfile_t
 {
 	EZ2_NAV_PROFILE_FULL = 0,
 	EZ2_NAV_PROFILE_NODEGRAPH = 1
+};
+
+enum EZ2_NavHull_t
+{
+	EZ2_NAV_HULL_SMALL = 0,   // HULL_TINY / Headcrabs / Manhacks (radius 12, height 24)
+	EZ2_NAV_HULL_MEDIUM = 1,  // HULL_HUMAN / Combine / Citizens (radius 16, height 72)
+	EZ2_NAV_HULL_LARGE = 2,   // HULL_LARGE / Hunter / Antlion Guard (radius 36, height 96)
+	EZ2_NAV_HULL_COUNT = 3
 };
 
 // Translated navmesh hint categories (mapped from Source Hint_e)
@@ -109,6 +121,15 @@ struct EZ2_NavClimb_t
 	EZ2_NavClimb_t() : base(0, 0, 0), top(0, 0, 0) {}
 };
 
+struct FullNavJumpLink_t
+{
+	Vector a;
+	Vector b;
+	bool bBidir;   // false = one-way (drop too high to jump back up)
+
+	FullNavJumpLink_t() : a(0, 0, 0), b(0, 0, 0), bBidir(true) {}
+};
+
 class CEZ2_NavMeshManager
 {
 public:
@@ -120,14 +141,38 @@ public:
 	void UnloadMap();
 
 	bool SetNavMesh(dtNavMesh* pNavMesh, EZ2_NavProfile_t profile, int maxSearchNodes = 2048);
+	bool SetTileCacheNavMesh(dtNavMesh* pNavMesh, dtTileCache* pTileCache, EZ2_NavProfile_t profile, int maxSearchNodes = 2048);
 	bool LoadForMap(const char* pszMapName, EZ2_NavProfile_t profile);
 	bool SaveSoloNavMesh(const char* pszFilePath, const dtNavMesh* pNavMesh, EZ2_NavProfile_t profile);
 
-	bool IsReady() const { return (m_pNavMesh != NULL && m_pNavQuery != NULL); }
-	dtNavMesh* GetNavMesh() const { return m_pNavMesh; }
-	dtNavMeshQuery* GetNavMeshQuery() const { return m_pNavQuery; }
+	// Tile cache maintenance
+	bool RebuildAllTileCacheTiles();
+	bool FlushTileCache(bool* pbRebuiltTiles = NULL);
+
+	// NOTE: the manager currently holds ONE mesh/query. The hull parameter is accepted so callers written
+	// for the multi-hull API still compile, but it is ignored until per-hull meshes are actually implemented.
+	bool IsReady(EZ2_NavHull_t hull = EZ2_NAV_HULL_MEDIUM) const { (void)hull; return (m_pNavMesh != NULL && m_pNavQuery != NULL); }
+	dtNavMesh* GetNavMesh(EZ2_NavHull_t hull = EZ2_NAV_HULL_MEDIUM) const { (void)hull; return m_pNavMesh; }
+	dtNavMeshQuery* GetNavMeshQuery(EZ2_NavHull_t hull = EZ2_NAV_HULL_MEDIUM) const { (void)hull; return m_pNavQuery; }
+	dtTileCache* GetTileCache() const { return m_pTileCache; }
 	EZ2_NavProfile_t GetLoadedProfile() const { return m_LoadedProfile; }
 	const char* GetLoadedMapName() const { return m_szLoadedMap; }
+
+	static EZ2_NavHull_t HullTypeToNavHull(int hullType)
+	{
+		switch (hullType)
+		{
+		case 1: // HULL_SMALL_CENTERED
+		case 3: // HULL_TINY
+		case 6: // HULL_TINY_CENTERED
+			return EZ2_NAV_HULL_SMALL;
+		case 7: // HULL_LARGE
+		case 8: // HULL_LARGE_CENTERED
+			return EZ2_NAV_HULL_LARGE;
+		default:
+			return EZ2_NAV_HULL_MEDIUM;
+		}
+	}
 
 	EZ2_NavMode_t GetActiveModeForMap(const char* pszMapName = NULL) const;
 	bool ShouldUseNavMesh(const char* pszMapName = NULL) const;
@@ -145,6 +190,18 @@ public:
 	const std::vector<EZ2_NavClimb_t>& GetNavClimbs() const { return m_NavClimbs; }
 	const EZ2_NavClimb_t* FindNavClimbNear(const Vector& pos, float radius) const;
 
+	void SetNavJumps(const std::vector<FullNavJumpLink_t>& jumps, float jumpRadius = 48.0f)
+	{
+		m_NavJumps = jumps;
+		m_flJumpRadius = jumpRadius;
+	}
+	const std::vector<FullNavJumpLink_t>& GetNavJumps() const { return m_NavJumps; }
+	float GetJumpRadius() const { return m_flJumpRadius; }
+
+	dtTileCacheAlloc* GetTileCacheAlloc();
+	dtTileCacheCompressor* GetTileCacheCompressor();
+	dtTileCacheMeshProcess* GetTileCacheMeshProcess();
+
 	EZ2_NavHint_t* FindBestNavHint(
 		CBaseEntity* pClaimant,
 		const Vector& vecOrigin,
@@ -158,21 +215,30 @@ public:
 	void ReleaseNavHint(EZ2_NavHint_t* pHint, float flCooldown = 0.0f);
 
 	// Re-snaps one hint's polyRef to the mesh (0 if no poly is near it)
-	void SnapHintToMesh(EZ2_NavHint_t & h);
+	void SnapHintToMesh(EZ2_NavHint_t& h);
 
 private:
 	bool LoadSoloNavMesh(const char* pszFilePath, EZ2_NavProfile_t expectedProfile);
 	void FreeQueryOnly();
+	void FreeTileCacheOnly();
 	void FreeNavMeshOnly();
 	void ResnapLoadedHintsToMesh();
+	void EnsureTileCacheHelpers();
 
-	std::vector<EZ2_NavClimb_t> m_NavClimbs;
-
+	// Declaration order matches the constructor initializer list in NavMeshManager.cpp
 	dtNavMesh* m_pNavMesh;
 	dtNavMeshQuery* m_pNavQuery;
-	EZ2_NavProfile_t m_LoadedProfile;
-	char m_szLoadedMap[128];
-	std::vector<EZ2_NavHint_t> m_NavHints;
+	dtTileCache* m_pTileCache;
+	dtTileCacheAlloc* m_pTileCacheAlloc;
+	dtTileCacheCompressor* m_pTileCacheCompressor;
+	dtTileCacheMeshProcess* m_pTileCacheMeshProcess;
+	EZ2_NavProfile_t         m_LoadedProfile;
+	float                    m_flJumpRadius;
+
+	char                            m_szLoadedMap[128];
+	std::vector<EZ2_NavHint_t>      m_NavHints;
+	std::vector<EZ2_NavClimb_t>     m_NavClimbs;
+	std::vector<FullNavJumpLink_t>  m_NavJumps;
 };
 
 extern CEZ2_NavMeshManager g_EZ2NavMeshManager;

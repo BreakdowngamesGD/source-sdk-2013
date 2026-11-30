@@ -35,6 +35,7 @@
 
 #include "DetourNavMesh.h"
 #include "DetourNavMeshQuery.h"
+#include "DetourTileCache.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -73,54 +74,6 @@ namespace
 		}
 	}
 
-	// XY half-plane clip (Sutherland-Hodgman). Keeps the side where G >= 0.
-	float HalfG(const Vector& a, const Vector& b, const Vector& p)
-	{
-		return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-	}
-
-	void ClipHalfXY(const std::vector<Vector>& in, const Vector& a, const Vector& b, std::vector<Vector>& out)
-	{
-		out.clear();
-		const size_t n = in.size();
-		for (size_t i = 0; i < n; ++i)
-		{
-			const Vector& S = in[(i + n - 1) % n];
-			const Vector& E = in[i];
-			const float gs = HalfG(a, b, S);
-			const float ge = HalfG(a, b, E);
-			const bool sIn = gs >= 0.0f;
-			const bool eIn = ge >= 0.0f;
-			if (eIn)
-			{
-				if (!sIn) out.push_back(S + (E - S) * (gs / (gs - ge)));
-				out.push_back(E);
-			}
-			else if (sIn)
-			{
-				out.push_back(S + (E - S) * (gs / (gs - ge)));
-			}
-		}
-	}
-
-	// Appends the parts of subject that lie outside convex CCW polygon cut (XY)
-	void SubtractConvexXY(const std::vector<Vector>& subject, const std::vector<Vector>& cut,
-		std::vector<std::vector<Vector> >& out)
-	{
-		std::vector<Vector> rem = subject, outside, keep;
-		const size_t m = cut.size();
-		for (size_t k = 0; k < m && rem.size() >= 3; ++k)
-		{
-			const Vector& a = cut[k];
-			const Vector& b = cut[(k + 1) % m];
-			ClipHalfXY(rem, b, a, outside);   // outside edge k
-			if (outside.size() >= 3)
-				out.push_back(outside);
-			ClipHalfXY(rem, a, b, keep);      // keep the inside part for the next edge
-			rem.swap(keep);
-		}
-	}
-
 	void DrawFilledEdged(const std::vector<Vector>& poly, int r, int g, int b, int fillAlpha, bool bTwoSided)
 	{
 		const size_t n = poly.size();
@@ -138,35 +91,30 @@ namespace
 		}
 	}
 
-	// Fan-triangulates a polygon, subtracts every cut from each triangle, and draws what remains
-	void DrawCutPoly(const Vector* verts, int nv, const std::vector<const std::vector<Vector>*>& cuts,
-		int r, int g, int b, int fillAlpha, bool bTwoSided)
+	void DrawTileCacheObstacles(const Vector& vecCenter, float radiusSqr)
 	{
-		for (int v = 1; v < nv - 1; ++v)
+		const dtTileCache* pTC = g_EZ2NavMeshManager.GetTileCache();
+		if (!pTC)
+			return;
+
+		for (int i = 0; i < pTC->getObstacleCount(); ++i)
 		{
-			std::vector<std::vector<Vector> > pieces(1), next;
-			pieces[0].push_back(verts[0]);
-			pieces[0].push_back(verts[v]);
-			pieces[0].push_back(verts[v + 1]);
+			const dtTileCacheObstacle* ob = pTC->getObstacle(i);
+			if (ob->state == DT_OBSTACLE_EMPTY)
+				continue;
 
-			for (size_t c = 0; c < cuts.size() && !pieces.empty(); ++c)
-			{
-				next.clear();
-				for (size_t p = 0; p < pieces.size(); ++p)
-					SubtractConvexXY(pieces[p], *cuts[c], next);
-				pieces.swap(next);
-			}
+			float bmin[3], bmax[3];
+			pTC->getObstacleBounds(ob, bmin, bmax);
 
-			for (size_t p = 0; p < pieces.size(); ++p)
-				DrawFilledEdged(pieces[p], r, g, b, fillAlpha, bTwoSided);
+			const Vector wmin(bmin[0], -bmax[2], bmin[1]);
+			const Vector wmax(bmax[0], -bmin[2], bmax[1]);
+			const Vector center = (wmin + wmax) * 0.5f;
+			if ((center - vecCenter).LengthSqr() > radiusSqr)
+				continue;
+
+			NDebugOverlay::Box(center, wmin - center, wmax - center, 255, 0, 255, 32, 0.0f);
 		}
 	}
-
-	struct CutDraw_t
-	{
-		std::vector<Vector> fp;
-		float minX, maxX, minY, maxY, zMin;
-	};
 
 	void DrawPolys(const Vector& vecCenter)
 	{
@@ -174,165 +122,79 @@ namespace
 		if (!pNavMesh)
 			return;
 
-		const dtMeshTile* pTile = pNavMesh->getTileAt(0, 0, 0);
-		if (!pTile || !pTile->header)
-			return;
-
 		const float zOff = ez2_nav_draw_zoffset.GetFloat();
-		const float radiusSqr = Square(ez2_nav_draw_radius.GetFloat());
+		const float radius = ez2_nav_draw_radius.GetFloat();
+		const float radiusSqr = Square(radius);
 		const int fillAlpha = clamp(ez2_nav_draw_fill.GetInt(), 0, 255);
 		const int maxPolys = ez2_nav_draw_maxpolys.GetInt();
 		const bool bTwoSided = ez2_nav_draw_twosided.GetBool();
 
-		// Prop floor cutouts near the player
-		std::vector<std::vector<Vector> > footprints;
-		EZ2_NavGetPropCutoutFootprints(footprints);
-		const float cullSqr = Square(ez2_nav_draw_radius.GetFloat() + 512.0f);
-		std::vector<CutDraw_t> cuts;
-		for (size_t c = 0; c < footprints.size(); ++c)
-		{
-			CutDraw_t cd;
-			cd.fp = footprints[c];
-			if (cd.fp.size() < 3)
-				continue;
-
-			Vector cen(0, 0, 0);
-			cd.minX = cd.maxX = cd.fp[0].x;
-			cd.minY = cd.maxY = cd.fp[0].y;
-			for (size_t k = 0; k < cd.fp.size(); ++k)
-			{
-				cen += cd.fp[k];
-				cd.minX = MIN(cd.minX, cd.fp[k].x); cd.maxX = MAX(cd.maxX, cd.fp[k].x);
-				cd.minY = MIN(cd.minY, cd.fp[k].y); cd.maxY = MAX(cd.maxY, cd.fp[k].y);
-			}
-			cen /= (float)cd.fp.size();
-			cd.zMin = cd.fp[0].z;
-			if ((cen - vecCenter).LengthSqr() > cullSqr)
-				continue;
-			cuts.push_back(cd);
-		}
-
 		int drawn = 0;
 
-		for (int i = 0; i < pTile->header->polyCount && drawn < maxPolys; ++i)
+		for (int t = 0; t < pNavMesh->getMaxTiles() && drawn < maxPolys; ++t)
 		{
-			const dtPoly* pPoly = &pTile->polys[i];
+			const dtMeshTile* pTile = static_cast<const dtNavMesh*>(pNavMesh)->getTile(t);
+			if (!pTile || !pTile->header)
+				continue;
 
-			int r, g, b;
-			GetAreaColor(pPoly->getArea(), r, g, b);
-
-			const int dyn = EZ2_NavGetDynState(i);
-			if (dyn == EZ2_NAVDYN_BLOCKED) { r = 160; g = 0;   b = 0; }
-			else if (dyn == EZ2_NAVDYN_DOOR) { r = 255; g = 128; b = 0; }
-
-			// Off-mesh connection: just a line between its two endpoints
-			if (pPoly->getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+			if (vecCenter.x + radius < pTile->header->bmin[0] || vecCenter.x - radius > pTile->header->bmax[0] ||
+				-vecCenter.y + radius < pTile->header->bmin[2] || -vecCenter.y - radius > pTile->header->bmax[2])
 			{
-				const Vector a = DetourToSourceVec(&pTile->verts[pPoly->verts[0] * 3], zOff);
-				const Vector bb = DetourToSourceVec(&pTile->verts[pPoly->verts[1] * 3], zOff);
-				if ((a - vecCenter).LengthSqr() > radiusSqr && (bb - vecCenter).LengthSqr() > radiusSqr)
-					continue;
-
-				NDebugOverlay::Line(a, bb, r, g, b, false, 0.0f);
-				NDebugOverlay::Box(a, Vector(-3, -3, -3), Vector(3, 3, 3), r, g, b, 0, 0.0f);
-				NDebugOverlay::Box(bb, Vector(-3, -3, -3), Vector(3, 3, 3), r, g, b, 0, 0.0f);
-				++drawn;
 				continue;
 			}
 
-			const int nv = pPoly->vertCount;
-			if (nv < 3)
-				continue;
+			const dtPolyRef base = pNavMesh->getPolyRefBase(pTile);
 
-			Vector verts[DT_VERTS_PER_POLYGON];
-			Vector centroid(0, 0, 0);
-			for (int v = 0; v < nv; ++v)
+			for (int i = 0; i < pTile->header->polyCount && drawn < maxPolys; ++i)
 			{
-				verts[v] = DetourToSourceVec(&pTile->verts[pPoly->verts[v] * 3], zOff);
-				centroid += verts[v];
-			}
-			centroid /= (float)nv;
+				const dtPoly* pPoly = &pTile->polys[i];
 
-			if ((centroid - vecCenter).LengthSqr() > radiusSqr)
-				continue;
+				int r, g, b;
+				GetAreaColor(pPoly->getArea(), r, g, b);
 
-			// Cuts that overlap this polygon in XY and sit on its floor height
-			float pMinX = FLT_MAX, pMaxX = -FLT_MAX, pMinY = FLT_MAX, pMaxY = -FLT_MAX;
-			for (int v = 0; v < nv; ++v)
-			{
-				pMinX = MIN(pMinX, verts[v].x); pMaxX = MAX(pMaxX, verts[v].x);
-				pMinY = MIN(pMinY, verts[v].y); pMaxY = MAX(pMaxY, verts[v].y);
-			}
+				const int dyn = EZ2_NavGetDynState((unsigned int)(base | (dtPolyRef)i));
+				if (dyn == EZ2_NAVDYN_BLOCKED) { r = 160; g = 0;   b = 0; }
+				else if (dyn == EZ2_NAVDYN_DOOR) { r = 255; g = 128; b = 0; }
 
-			std::vector<const std::vector<Vector>*> hits;
-			for (size_t c = 0; c < cuts.size(); ++c)
-			{
-				const CutDraw_t& cd = cuts[c];
-				if (cd.maxX < pMinX || cd.minX > pMaxX || cd.maxY < pMinY || cd.minY > pMaxY)
+				// Off-mesh connection: just a line between its two endpoints
+				if (pPoly->getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+				{
+					const Vector a = DetourToSourceVec(&pTile->verts[pPoly->verts[0] * 3], zOff);
+					const Vector bb = DetourToSourceVec(&pTile->verts[pPoly->verts[1] * 3], zOff);
+					if ((a - vecCenter).LengthSqr() > radiusSqr && (bb - vecCenter).LengthSqr() > radiusSqr)
+						continue;
+
+					NDebugOverlay::Line(a, bb, r, g, b, false, 0.0f);
+					NDebugOverlay::Box(a, Vector(-3, -3, -3), Vector(3, 3, 3), r, g, b, 0, 0.0f);
+					NDebugOverlay::Box(bb, Vector(-3, -3, -3), Vector(3, 3, 3), r, g, b, 0, 0.0f);
+					++drawn;
 					continue;
-				if (centroid.z < cd.zMin - 24.0f || centroid.z > cd.zMin + 24.0f)
-					continue;
-				hits.push_back(&cd.fp);
-			}
+				}
 
-			if (hits.empty())
-			{
+				const int nv = pPoly->vertCount;
+				if (nv < 3)
+					continue;
+
+				Vector verts[DT_VERTS_PER_POLYGON];
+				Vector centroid(0, 0, 0);
+				for (int v = 0; v < nv; ++v)
+				{
+					verts[v] = DetourToSourceVec(&pTile->verts[pPoly->verts[v] * 3], zOff);
+					centroid += verts[v];
+				}
+				centroid /= (float)nv;
+
+				if ((centroid - vecCenter).LengthSqr() > radiusSqr)
+					continue;
+
 				std::vector<Vector> poly(verts, verts + nv);
 				DrawFilledEdged(poly, r, g, b, fillAlpha, bTwoSided);
-			}
-			else
-			{
-				DrawCutPoly(verts, nv, hits, r, g, b, fillAlpha, bTwoSided);
-			}
-
-			++drawn;
-		}
-	}
-
-	// Outlines and fills each resting prop's cutout footprint on the floor.
-	// The footprint is the prop's bottom face at its 1.1x scaled OBB, so it
-	// matches the area the filter rejects, regardless of polygon size.
-	/*
-	void DrawPropCutouts(const Vector& vecCenter)
-	{
-		std::vector<Vector> corners;
-		EZ2_NavGetPropCutoutCorners(corners);
-
-		const float zOff = ez2_nav_draw_zoffset.GetFloat();
-		const float radiusSqr = Square(ez2_nav_draw_radius.GetFloat());
-		const int fillAlpha = clamp(ez2_nav_draw_fill.GetInt(), 0, 255);
-		const bool bTwoSided = ez2_nav_draw_twosided.GetBool();
-		const int r = 160, g = 0, b = 160;   // magenta
-
-		// 8 corners per box. Bit 0 = x, bit 1 = y, bit 2 = z, so indices
-		// 0,1,2,3 have the z bit clear and form the bottom face.
-		for (size_t base = 0; base + 8 <= corners.size(); base += 8)
-		{
-			const Vector mid = (corners[base + 0] + corners[base + 7]) * 0.5f;
-			if ((mid - vecCenter).LengthSqr() > radiusSqr)
-				continue;
-
-			// Bottom face in perimeter order: (-,-), (+,-), (+,+), (-,+)
-			Vector f[4] = { corners[base + 0], corners[base + 1], corners[base + 3], corners[base + 2] };
-			for (int k = 0; k < 4; ++k)
-				f[k].z += zOff;
-
-			for (int k = 0; k < 4; ++k)
-				NDebugOverlay::Line(f[k], f[(k + 1) % 4], r, g, b, false, 0.0f);
-
-			if (fillAlpha > 0)
-			{
-				NDebugOverlay::Triangle(f[0], f[1], f[2], r, g, b, fillAlpha, false, 0.0f);
-				NDebugOverlay::Triangle(f[0], f[2], f[3], r, g, b, fillAlpha, false, 0.0f);
-				if (bTwoSided)
-				{
-					NDebugOverlay::Triangle(f[0], f[2], f[1], r, g, b, fillAlpha, false, 0.0f);
-					NDebugOverlay::Triangle(f[0], f[3], f[2], r, g, b, fillAlpha, false, 0.0f);
-				}
+				++drawn;
 			}
 		}
+
+		DrawTileCacheObstacles(vecCenter, radiusSqr);
 	}
-	*/
 
 	static ConVar ez2_nav_draw_hints("ez2_nav_draw_hints", "0", 0, "Draw baked cover hints");
 	static ConVar ez2_nav_draw_hints_dynamic("ez2_nav_draw_hints_dynamic", "1", 0, "With ez2_nav_draw_hints: also draw live dynamic cover (physics props, doors) vs. where you're looking");

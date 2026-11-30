@@ -307,8 +307,8 @@ namespace
 			if (!SnapToNavFloor(pQuery, hint.vecPos, vecFloor))
 				vecFloor = hint.vecPos;
 
-			// Spot is on the floor under a resting physics prop: occupied, skip
-			if (EZ2_NavPointInPropCutout(vecFloor))
+			// Spot is carved out by a resting physics prop or blocked: occupied, skip
+			if (!EZ2_NavIsPointWalkable(vecFloor, 8.0f))
 				continue;
 
 			Vector vecToThreatXY(vecThreatPos.x - vecFloor.x, vecThreatPos.y - vecFloor.y, 0.0f);

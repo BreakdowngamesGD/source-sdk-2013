@@ -6,7 +6,7 @@
 
 #include <vector>
 #include "mathlib/vector.h"
-#include "NavMeshManager.h"   // EZ2_NavHint_t, EZ2_NavClimb_t
+#include "NavMeshManager.h"   // EZ2_NavHint_t, EZ2_NavClimb_t, FullNavJumpLink_t
 
 class dtNavMesh;
 
@@ -15,15 +15,6 @@ struct FullNavTriangle_t
 	Vector v0;
 	Vector v1;
 	Vector v2;
-};
-
-struct FullNavJumpLink_t
-{
-	Vector a;
-	Vector b;
-	bool bBidir;   // false = one-way (drop too high to jump back up)
-
-	FullNavJumpLink_t() : bBidir(true) {}
 };
 
 struct FullNavObstacle_t
@@ -52,15 +43,18 @@ struct FullNavBuildConfig_t
 	float agentRadius;
 	float agentMaxClimb;
 	float agentMaxSlopeDeg;
-};
+	float tileSize;
 
-// A box removed from the walkable floor. Lives in entity space (the prop's OBB).
-struct EZ2_NavCarve_t
-{
-	Vector origin;   // entity origin
-	QAngle angles;   // entity angles
-	Vector center;   // OBB center, entity space
-	Vector halfExt;  // OBB half extents, entity space, already scaled
+	FullNavBuildConfig_t()
+		: cellSize(8.0f)
+		, cellHeight(4.0f)
+		, agentHeight(72.0f)
+		, agentRadius(16.0f)
+		, agentMaxClimb(18.0f)
+		, agentMaxSlopeDeg(45.0f)
+		, tileSize(384.0f)
+	{
+	}
 };
 
 bool BuildAndSaveFullSoloNavMesh(
@@ -69,11 +63,8 @@ bool BuildAndSaveFullSoloNavMesh(
 	const FullNavBuildConfig_t& config,
 	bool bAttachImmediately = true,
 	const FullNavExtras_t* pExtras = NULL,
-	bool bSaveToDisk = true
+	bool bSaveToDisk = true,
+	const char* pszCustomSuffix = NULL
 );
-
-// Rebuilds the full mesh from the cached map soup with the given boxes carved out.
-// Runtime only: does not write the .nav file.
-bool EZ2_NavRebuildCarved(const std::vector<EZ2_NavCarve_t>& carves);
 
 #endif // EZ2_NAVMESH_BUILDER_FULL_H

@@ -34,8 +34,11 @@
 #pragma once
 #endif
 
+#include "ai_basenpc.h"
+#include "ai_behavior.h"
 #include "npc_combines.h"
 #include "npc_combine_hla.h"
+#include "hlz/ai_tactics.h"
 
 // Hammer keyvalue "soldatrole" (choices) - order matches s_Roles in the .cpp.
 // FGD: add   10 : "Breacher (shotgun)"
@@ -150,6 +153,8 @@ public:
 	// Assault element: the men who actually close with the enemy
 	bool			IsAssaultRole() const { return m_iRole == SOLDAT_ROLE_RIFLEMAN || m_iRole == SOLDAT_ROLE_GRENADIER || m_iRole == SOLDAT_ROLE_AT || m_iRole == SOLDAT_ROLE_BREACHER; }
 	int				GetAssaultPhase() const { return m_iAssaultPhase; }
+
+	CAI_TacticsController m_Tactics;
 
 	// Stock Combine speech (response system) still plays unless you define
 	// NPC_SOLDAT_SILENCE_STOCK_VO and the signature below matches your

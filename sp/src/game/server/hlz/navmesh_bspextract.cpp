@@ -12,7 +12,8 @@
 //  - Model 0 (worldspawn) + static props + solid non-physics props +
 //    func_npc_clip volumes are baked into the triangle soup before bounds/tile
 //    and Recast rasterization.
-//  - Physics props (CPhysicsProp) are excluded from static bake.
+//  - Physics props (CPhysicsProp) are excluded from static bake and handled
+//    dynamically at runtime via dtTileCache obstacles.
 //  - Compressed (LZMA) lumps are not supported; compile with vbsp default (uncompressed).
 //=============================================================================
 
@@ -48,7 +49,7 @@ static ConVar ez2_nav_agent_climb("ez2_nav_agent_climb", "18", 0, "Navmesh build
 static ConVar ez2_nav_agent_slope("ez2_nav_agent_slope", "45", 0, "Navmesh build: max walkable slope (degrees)");
 static ConVar ez2_nav_cell_size("ez2_nav_cell_size", "8", 0, "Navmesh build: voxel cell size (units). Smaller = better and much slower");
 static ConVar ez2_nav_cell_height("ez2_nav_cell_height", "4", 0, "Navmesh build: voxel cell height (units)");
-static ConVar ez2_nav_tile_size("ez2_nav_tile_size", "128", 0, "Navmesh build: tile width/height (units) so large props block localized areas");
+static ConVar ez2_nav_tile_size("ez2_nav_tile_size", "384", 0, "Navmesh build: dtTileCache tile width/height (units)");
 static ConVar ez2_nav_prop_block("ez2_nav_prop_block", "1", 0, "Carve large non-physics props out of the full navmesh");
 static ConVar ez2_nav_prop_block_minheight("ez2_nav_prop_block_minheight", "20", 0, "Props shorter than this are left steppable");
 static ConVar ez2_nav_prop_block_maxsize("ez2_nav_prop_block_maxsize", "512", 0, "Props wider than this are never carved (could be walkable interiors)");
@@ -507,9 +508,9 @@ namespace
 			nClips, (int)(outTris.size() - beforeCount));
 	}
 
-		// Node origins can sit a few units off the baked floor; Detour only links off-mesh
-		// endpoints within walkableClimb vertically, so drop them onto the floor first
-	static Vector SnapNodeToFloor(const Vector & p)
+	// Node origins can sit a few units off the baked floor; Detour only links off-mesh
+	// endpoints within walkableClimb vertically, so drop them onto the floor first
+	static Vector SnapNodeToFloor(const Vector& p)
 	{
 		trace_t tr;
 		UTIL_TraceLine(p + Vector(0, 0, 24), p - Vector(0, 0, 64), MASK_NPCSOLID_BRUSHONLY, NULL, COLLISION_GROUP_NONE, &tr);
@@ -767,14 +768,6 @@ static bool ExtractWorldTriangles(const char* pszMapName, std::vector<FullNavTri
 	return !outTris.empty();
 }
 
-//-----------------------------------------------------------------------------
-// Shared soup: base geometry + extras, cached so runtime carving can rebuild
-//-----------------------------------------------------------------------------
-static std::vector<FullNavTriangle_t> s_SoupTris;
-static FullNavExtras_t s_SoupExtras;
-static FullNavBuildConfig_t s_SoupCfg;
-static char s_SoupMap[128] = "";
-
 static bool BuildSoup(const char* pszMap, std::vector<FullNavTriangle_t>& tris, FullNavExtras_t& extras)
 {
 	extras = FullNavExtras_t();
@@ -789,7 +782,7 @@ static bool BuildSoup(const char* pszMap, std::vector<FullNavTriangle_t>& tris, 
 	AppendNonPhysicsPropGeometry(tris, &extras);
 	AppendNpcClipGeometry(tris, &extras);
 	if (ez2_nav_jump_use_nodegraph.GetBool())
-		 CollectNodegraphJumpLinks(extras);
+		CollectNodegraphJumpLinks(extras);
 	EZ2_NavAppendEntityHints(extras.entityHints, 0, true);   // cover comes from BakeFullMeshCoverHints
 	return true;
 }
@@ -827,13 +820,13 @@ static float FitCellSize(const std::vector<FullNavTriangle_t>& tris, float cellS
 static FullNavBuildConfig_t MakeBuildConfig(float cellSize)
 {
 	FullNavBuildConfig_t cfg;
+	memset(&cfg, 0, sizeof(cfg));
 	cfg.agentRadius = ez2_nav_agent_radius.GetFloat();
 	cfg.agentHeight = ez2_nav_agent_height.GetFloat();
 	cfg.agentMaxClimb = ez2_nav_agent_climb.GetFloat();
 	cfg.agentMaxSlopeDeg = ez2_nav_agent_slope.GetFloat();
 	cfg.cellSize = cellSize;
 	cfg.cellHeight = ez2_nav_cell_height.GetFloat();
-	return cfg;
 
 	const int hull = ez2_nav_agent_hull.GetInt();
 	if (hull >= 0 && hull < NUM_HULLS)
@@ -841,160 +834,7 @@ static FullNavBuildConfig_t MakeBuildConfig(float cellSize)
 		cfg.agentRadius = MAX(1.0f, NAI_Hull::Width((Hull_t)hull) * 0.5f);
 		cfg.agentHeight = MAX(1.0f, NAI_Hull::Height((Hull_t)hull));
 	}
-}
-
-//-----------------------------------------------------------------------------
-// Carving: triangles are clipped in the carve box's local XY, so floor that
-// straddles the box edge is split rather than removed whole.
-//-----------------------------------------------------------------------------
-namespace
-{
-	struct ClipPlane_t { float a, b, c; };   // keep where a*x + b*y - c <= 0
-
-	void ClipPolyXY(const std::vector<Vector>& in, std::vector<Vector>& out, const ClipPlane_t& pl)
-	{
-		out.clear();
-		const size_t n = in.size();
-		for (size_t i = 0; i < n; ++i)
-		{
-			const Vector& P = in[i];
-			const Vector& Q = in[(i + 1) % n];
-			const float fp = pl.a * P.x + pl.b * P.y - pl.c;
-			const float fq = pl.a * Q.x + pl.b * Q.y - pl.c;
-			if (fp <= 0.0f)
-				out.push_back(P);
-			if ((fp < 0.0f && fq > 0.0f) || (fp > 0.0f && fq < 0.0f))
-			{
-				const float t = fp / (fp - fq);
-				out.push_back(P + (Q - P) * t);
-			}
-		}
-	}
-
-	// Convex piece in box-centred local coords -> world triangle fan.
-	// Rigid transform, so winding is preserved.
-	void EmitCarvePiece(const std::vector<Vector>& piece, const matrix3x4_t& mat, const Vector& c,
-		std::vector<FullNavTriangle_t>& out)
-	{
-		if (piece.size() < 3)
-			return;
-
-		std::vector<Vector> world(piece.size());
-		for (size_t i = 0; i < piece.size(); ++i)
-			VectorTransform(piece[i] + c, mat, world[i]);
-
-		for (size_t i = 1; i + 1 < world.size(); ++i)
-		{
-			const Vector cr = (world[i] - world[0]).Cross(world[i + 1] - world[0]);
-			if (cr.LengthSqr() < 1e-4f)
-				continue;
-			FullNavTriangle_t t;
-			t.v0 = world[0];
-			t.v1 = world[i];
-			t.v2 = world[i + 1];
-			out.push_back(t);
-		}
-	}
-
-	void CarveTriangle(const FullNavTriangle_t& tri, const matrix3x4_t& mat, const Vector& c, const Vector& h,
-		std::vector<FullNavTriangle_t>& out)
-	{
-		const Vector n = (tri.v1 - tri.v0).Cross(tri.v2 - tri.v0);
-		const float len = n.Length();
-		if (len < 1e-4f || fabsf(n.z) < 0.1f * len)
-		{
-			out.push_back(tri);   // walls and degenerate faces are never carved
-			return;
-		}
-
-		Vector L[3];
-		const Vector* src[3] = { &tri.v0, &tri.v1, &tri.v2 };
-		for (int k = 0; k < 3; ++k)
-		{
-			VectorITransform(*src[k], mat, L[k]);
-			L[k] -= c;
-		}
-
-		float minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, minZ = FLT_MAX, maxZ = -FLT_MAX;
-		for (int k = 0; k < 3; ++k)
-		{
-			minX = MIN(minX, L[k].x); maxX = MAX(maxX, L[k].x);
-			minY = MIN(minY, L[k].y); maxY = MAX(maxY, L[k].y);
-			minZ = MIN(minZ, L[k].z); maxZ = MAX(maxZ, L[k].z);
-		}
-
-		// Only floor at the prop's height is carved, not floors above or well below it
-		if (minZ > h.z || maxZ < -h.z - 32.0f)
-		{
-			out.push_back(tri);
-			return;
-		}
-		if (maxX < -h.x || minX > h.x || maxY < -h.y || minY > h.y)
-		{
-			out.push_back(tri);
-			return;
-		}
-
-		// Triangle minus box = union of convex pieces outside each plane, in turn
-		const ClipPlane_t box[4] = { {1, 0, h.x}, {-1, 0, h.x}, {0, 1, h.y}, {0, -1, h.y} };
-		std::vector<Vector> rem(L, L + 3), keep, piece;
-		for (int p = 0; p < 4 && rem.size() >= 3; ++p)
-		{
-			const ClipPlane_t outside = { -box[p].a, -box[p].b, -box[p].c };
-			ClipPolyXY(rem, piece, outside);
-			EmitCarvePiece(piece, mat, c, out);
-			ClipPolyXY(rem, keep, box[p]);
-			rem.swap(keep);
-		}
-		// whatever remains is inside the box and is dropped
-	}
-
-	void ApplyCarves(const std::vector<FullNavTriangle_t>& in, const std::vector<EZ2_NavCarve_t>& carves,
-		std::vector<FullNavTriangle_t>& out)
-	{
-		out = in;
-		for (size_t i = 0; i < carves.size(); ++i)
-		{
-			const EZ2_NavCarve_t& cv = carves[i];
-			matrix3x4_t mat;
-			AngleMatrix(cv.angles, cv.origin, mat);
-
-			std::vector<FullNavTriangle_t> next;
-			next.reserve(out.size());
-			for (size_t t = 0; t < out.size(); ++t)
-				CarveTriangle(out[t], mat, cv.center, cv.halfExt, next);
-			out.swap(next);
-		}
-	}
-}
-
-//-----------------------------------------------------------------------------
-// Runtime rebuild with carves applied. Does not write the .nav file.
-//-----------------------------------------------------------------------------
-bool EZ2_NavRebuildCarved(const std::vector<EZ2_NavCarve_t>& carves)
-{
-	if (!gpGlobals || gpGlobals->mapname == NULL_STRING)
-		return false;
-	const char* pszMap = STRING(gpGlobals->mapname);
-
-	if (s_SoupTris.empty() || Q_stricmp(s_SoupMap, pszMap) != 0)
-	{
-		// Not built this session: extract now. Uses the cvar cell size, so a
-		// build with a cellsize argument will differ. Rebuild with the command to fix.
-		std::vector<FullNavTriangle_t> tris;
-		FullNavExtras_t extras;
-		if (!BuildSoup(pszMap, tris, extras))
-			return false;
-
-		s_SoupCfg = MakeBuildConfig(FitCellSize(tris, ez2_nav_cell_size.GetFloat()));
-		s_SoupTris.swap(tris);
-		s_SoupExtras = extras;
-		Q_strncpy(s_SoupMap, pszMap, sizeof(s_SoupMap));
-	}
-
-	std::vector<FullNavTriangle_t> carved;
-	ApplyCarves(s_SoupTris, carves, carved);
-	return BuildAndSaveFullSoloNavMesh(pszMap, carved, s_SoupCfg, true, &s_SoupExtras, false);
+	return cfg;
 }
 
 //-----------------------------------------------------------------------------
@@ -1035,11 +875,6 @@ CON_COMMAND(ez2_nav_build_full, "Builds and saves maps/<map>_full.nav from the c
 
 	if (bOk)
 	{
-		// Cache the clean soup so carved rebuilds don't re-extract
-		s_SoupTris = tris;
-		s_SoupExtras = extras;
-		s_SoupCfg = cfg;
-		Q_strncpy(s_SoupMap, pszMap, sizeof(s_SoupMap));
 		Msg("[EZ2 NavMesh] Build succeeded in %.2fs. Set ez2_nav_mode 1 and run ez2_nav_status.\n", dt);
 	}
 	else

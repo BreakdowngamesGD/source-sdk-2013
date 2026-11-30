@@ -34,6 +34,7 @@
 
 #include "hlz/NavMeshManager.h"
 #include "hlz/NavMeshDynamic.h"
+#include "hlz/NavMeshCrowd.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -2321,21 +2322,43 @@ bool CAI_Navigator::OnMoveBlocked(AIMoveResult_t* pResult)
 
 //-------------------------------------
 
+// [MATCHING UNCHANGED CONTEXT ABOVE]
 AIMoveResult_t CAI_Navigator::MoveEnact(const AILocalMoveGoal_t& baseMove)
 {
 	AIMoveResult_t result = AIMR_ILLEGAL;
 	AILocalMoveGoal_t move = baseMove;
 
-	result = GetLocalNavigator()->MoveCalc(&move, (m_flLastSuccessfulSimplifyTime == gpGlobals->curtime));
-
-	if (result != AIMR_OK)
-		m_hLastBlockingEnt = move.directTrace.pObstruction;
-	else
+	// [REPLACE FROM HERE]
+	bool bUseCrowd = false;
+	AI_Waypoint_t* pCurWp = GetPath()->GetCurWaypoint();
+	if (pCurWp && (pCurWp->Flags() & bits_WP_TO_DETOUR) && EZ2_CrowdIsActive())
 	{
+		bUseCrowd = true;
+	}
+
+	if (bUseCrowd)
+	{
+		// DetourCrowd RVO2 handles dynamic NPC-NPC and obstacle avoidance:
+		// bypass legacy MoveCalc ray-probing to eliminate deadlocks and jitter.
+		result = AIMR_OK;
 		m_hLastBlockingEnt = NULL;
 		GetMoveProbe()->ClearBlockingEntity();
 	}
+	else
+	{
+		result = GetLocalNavigator()->MoveCalc(&move, (m_flLastSuccessfulSimplifyTime == gpGlobals->curtime));
 
+		if (result != AIMR_OK)
+			m_hLastBlockingEnt = move.directTrace.pObstruction;
+		else
+		{
+			m_hLastBlockingEnt = NULL;
+			GetMoveProbe()->ClearBlockingEntity();
+		}
+	}
+	// [REPLACE TO HERE]
+
+	// [MATCHING UNCHANGED CONTEXT BELOW]
 	if (result == AIMR_OK && !m_fNavComplete)
 	{
 		Assert(GetPath()->GetCurWaypoint());

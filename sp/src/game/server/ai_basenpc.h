@@ -2390,6 +2390,7 @@ public:
 	bool	CrouchIsDesired( void ) const;
 	virtual bool IsCrouching( void );
 	inline void	ForceCrouch( void );
+	virtual void DesireCrouch(void);
 	inline void	ClearForceCrouch( void );
 
 #ifdef EZ
@@ -2404,7 +2405,6 @@ public:
 protected:
 	virtual bool Crouch( void );
 	virtual bool Stand( void );
-	virtual void DesireCrouch( void );
 	inline void	 DesireStand( void );
 	bool		 CouldShootIfCrouching( CBaseEntity *pTarget );
 	virtual bool IsCrouchedActivity( Activity activity );
