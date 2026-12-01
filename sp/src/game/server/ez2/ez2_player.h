@@ -174,7 +174,7 @@ public:
 
 	Disposition_t	IRelationType( CBaseEntity *pTarget );
 
-	bool			GetInVehicle( IServerVehicle *pVehicle, int nRole );
+	bool			GetInVehicle( IServerVehicle *pVehicle, int nRole ); // RVB glass sync hook
 
 	// Override impulse commands for new detonation command
 	virtual void		CheatImpulseCommands( int iImpulse );

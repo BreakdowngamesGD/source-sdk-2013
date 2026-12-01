@@ -1,0 +1,41 @@
+//========= Copyright Realistic Vehicle Base Port, All rights reserved. ============//
+//
+// Purpose: Shared server trace filter that ignores a vehicle, its children and
+//          its registered trace-filter entities (seats, ramp, ...).
+//
+//=============================================================================//
+#ifndef RVB_TRACEFILTER_H
+#define RVB_TRACEFILTER_H
+#ifdef _WIN32
+#pragma once
+#endif
+
+#include "rvb_base.h"
+
+class CRVBVehicleTraceFilter : public CTraceFilterSimple
+{
+public:
+	CRVBVehicleTraceFilter( CRVBBase *pVeh, const IHandleEntity *passentity = NULL )
+		: CTraceFilterSimple( passentity, COLLISION_GROUP_NONE ), m_pVehicle( pVeh ) {}
+
+	virtual bool ShouldHitEntity( IHandleEntity *pServerEntity, int contentsMask )
+	{
+		CBaseEntity *pEnt = EntityFromEntityHandle( pServerEntity );
+		if ( pEnt && m_pVehicle )
+		{
+			if ( pEnt == m_pVehicle || pEnt->GetMoveParent() == m_pVehicle )
+				return false;
+			for ( int i = 0; i < m_pVehicle->m_hTraceFilter.Count(); ++i )
+			{
+				if ( m_pVehicle->m_hTraceFilter[i].Get() == pEnt )
+					return false;
+			}
+		}
+		return CTraceFilterSimple::ShouldHitEntity( pServerEntity, contentsMask );
+	}
+
+private:
+	CRVBBase *m_pVehicle;
+};
+
+#endif // RVB_TRACEFILTER_H

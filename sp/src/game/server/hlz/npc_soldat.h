@@ -123,6 +123,8 @@ public:
 
 	// Only the player decides who is in his squad (E on a soldat). Nothing in this class adds or removes anyone.
 	bool			InPlayerSquad();
+	bool UsesRifleDoctrine() { return m_Tactics.GetEffectiveDoctrine() == TACTICS_DOCTRINE_RIFLE_SQUAD && !InPlayerSquad(); }
+
 
 	// Russian voice (sound/vac_alife/ru/<voice>/<category>/NN.wav through
 	// the VAC_RU.<voice>.<category> soundscripts)

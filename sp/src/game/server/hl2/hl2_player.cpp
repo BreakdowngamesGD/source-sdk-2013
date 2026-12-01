@@ -46,6 +46,8 @@
 #include "gamestats.h"
 #include "filters.h"
 #include "tier0/icommandline.h"
+#include "rvb/rvb_walkable.h"
+#include "rvb/rvb_seat.h"
 
 #ifdef HL2_EPISODIC
 #include "npc_alyx_episodic.h"
@@ -1019,6 +1021,9 @@ void CHL2_Player::PreThink(void)
 		m_HL2Local.m_vecLocatorOrigin = vec3_invalid; // This tells the client we have no locator target.
 	}
 #endif//HL2_EPISODIC
+
+	// RVB WalkCabin carry for walkable helicopter/boat interiors
+	RVB_UpdateWalkCabinCarry( this );
 
 	// Riding a vehicle?
 	if ( IsInAVehicle() )	
@@ -3342,6 +3347,9 @@ int	CHL2_Player::OnTakeDamage( const CTakeDamageInfo &info )
 	
 	// Modify the amount of damage the player takes, based on skill.
 	CTakeDamageInfo playerDamage = info;
+	if ( RVB_ShouldBlockCrewDamage( this, playerDamage ) )
+		return 0;
+	RVB_ClampOccupantDamage( this, playerDamage );
 
 	// Should we run this damage through the skill level adjustment?
 	bool bAdjustForSkillLevel = true;

@@ -564,4 +564,5 @@ private:
 #endif
 };
 
+// RVB view & render hooks are called in viewrender.cpp
 #endif // VIEWRENDER_H

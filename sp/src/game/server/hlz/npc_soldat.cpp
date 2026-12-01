@@ -36,6 +36,8 @@ ConVar npc_soldat_player_ally("npc_soldat_player_ally", "1", FCVAR_NONE, "1 = so
 ConVar npc_soldat_model("npc_soldat_model", "", FCVAR_NONE, "Force one model for every soldat without a mapper-set model. Empty = pick by camo + role.");
 ConVar npc_soldat_camo("npc_soldat_camo", "standard", FCVAR_ARCHIVE, "Camo set: urban, woodland, wooden, desert, standard, random - or a raw folder name under models/taggart/ (see npc_soldat_camo_list). Saved to config. Applies to soldats spawned after the change.");
 
+ConVar npc_soldat_tactics("npc_soldat_tactics", "scored", FCVAR_NONE, "Tactics kind: scored | rifle_squad (USMC rifle squad doctrine). Applies to soldats spawned after the change.");
+
 ConVar npc_soldat_random_roles("npc_soldat_random_roles", "1", FCVAR_ARCHIVE, "1 = a soldat whose map did not set a role (soldatrole -1) gets a random one each spawn; 0 = rifleman.");
 ConVar npc_soldat_voice("npc_soldat_voice", "1", FCVAR_NONE, "1 = Russian voice lines (needs game_sounds_vac_ru.txt in the manifest).");
 ConVar npc_soldat_voice_gap("npc_soldat_voice_gap", "2.5", FCVAR_NONE, "Minimum seconds between non-critical voice lines per man.");
@@ -463,7 +465,7 @@ void CNPC_Soldat::Spawn()
 		eTacticalRole = TACTICAL_ROLE_BREACHER;
 	else if (m_iRole == SOLDAT_ROLE_LEADER || m_iRole == SOLDAT_ROLE_RTO || m_iRole == SOLDAT_ROLE_MEDIC)
 		eTacticalRole = TACTICAL_ROLE_SUPPORT;
-	m_Tactics.Init(this, eTacticalRole);
+	m_Tactics.Init(this, eTacticalRole, TacticsDoctrineFromString(npc_soldat_tactics.GetString()));
 
 	// stagger the first chat so a freshly spawned group doesn't all open at once
 	m_flNextChatT = gpGlobals->curtime + RandomFloat(2.0f, npc_soldat_chatter_max.GetFloat());
@@ -585,6 +587,8 @@ void CNPC_Soldat::PrescheduleThink()
 	float dt = SoldatClampF(now - m_flLastThinkT, 0.0f, 1.0f);
 	m_flLastThinkT = now;
 
+	const bool bRifle = UsesRifleDoctrine();
+
 	// no enemy: reset the burst cycle and any push so the next fight starts fresh
 	if (!GetEnemy())
 	{
@@ -598,17 +602,23 @@ void CNPC_Soldat::PrescheduleThink()
 	UpdateWeaponSwap();
 	UpdateAutoSquad();
 	UpdateCommandSuccession();
-	UpdateLeaderOrders();
+	if (!bRifle) UpdateLeaderOrders();     // was UpdateLeaderOrders();
 	UpdateLeaderRally();
-	UpdateAssaultPhase();
+	if (!bRifle) UpdateAssaultPhase();
 	UpdateVoice();
 	UpdateChatReply();
 	UpdateIdleChatter();
 	UpdateMedic();
-	UpdateSweep();
+	if (!bRifle) UpdateSweep();            // was UpdateSweep();
 	UpdatePlayerSquadWatch();
 	UpdatePatrol();
 	UpdateStation();
+	if (bRifle && m_Tactics.WantsAceReport())
+	{
+		int nAmmo, nCas;
+		m_Tactics.GetAceReport(nAmmo, nCas);
+		PlayVoice(nCas > 0 ? "mandown" : (nAmmo < 30 ? "low_ammo" : "clear"), false, 2.0f);
+	}
 	m_Tactics.Update();
 }
 
@@ -1937,9 +1947,12 @@ int CNPC_Soldat::SelectCombatSchedule()
 		}
 	}
 
-	int iRole = SelectRoleSchedule();
-	if (iRole != SCHED_NONE)
-		return iRole;
+	if (!UsesRifleDoctrine())
+	{
+		int iRole = SelectRoleSchedule();
+		if (iRole != SCHED_NONE)
+			return iRole;
+	}
 
 	if (!InPlayerSquad())
 	{
@@ -1973,6 +1986,13 @@ int CNPC_Soldat::SelectSchedule()
 			SetTarget(pHeal);
 			return SCHED_TARGET_CHASE;
 		}
+	}
+
+	if (!IsInAScript() && !m_bPanicking && UsesRifleDoctrine())
+	{
+		const int iPost = m_Tactics.SelectPostCombatSchedule();
+		if (iPost != SCHED_NONE)
+			return iPost;
 	}
 
 	// idle team patrol: walk to the station the patrol leader gave us (sounds, enemies and map duty win over it)
@@ -2046,6 +2066,9 @@ bool CNPC_Soldat::IsRelaxed()
 		return false;
 
 	if (IsCurSchedule(SCHED_INVESTIGATE_SOUND, false))
+		return false;
+
+	if (m_Tactics.IsRifleOperationActive()) 
 		return false;
 
 	const NPC_STATE state = GetState();
@@ -3260,6 +3283,8 @@ bool CNPC_Soldat::HasMapDuty()
 bool CNPC_Soldat::CanPatrol()
 {
 	if (!npc_soldat_patrol.GetBool() || InPlayerSquad() || HasMapDuty())
+		return false;
+	if (m_Tactics.IsRifleOperationActive())
 		return false;
 	if (m_iRole == SOLDAT_ROLE_SNIPER || m_iRole == SOLDAT_ROLE_HSNIPER)
 		return false;		// snipers hold their post

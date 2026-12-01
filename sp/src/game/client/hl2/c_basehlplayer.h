@@ -57,7 +57,7 @@ public:
 	bool				IsSprinting() const { return m_fIsSprinting; }
 	
 	// Input handling
-	virtual bool	CreateMove( float flInputSampleTime, CUserCmd *pCmd );
+	virtual bool	CreateMove( float flInputSampleTime, CUserCmd *pCmd ); // RVB hooks RVB_ClientCreateMove
 	void			PerformClientSideObstacleAvoidance( float flFrameTime, CUserCmd *pCmd );
 	void			PerformClientSideNPCSpeedModifiers( float flFrameTime, CUserCmd *pCmd );
 

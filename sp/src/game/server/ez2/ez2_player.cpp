@@ -32,6 +32,8 @@
 #include "achievementmgr.h"
 #include "npc_husk_base.h"
 #include "ammodef.h"
+#include "rvb/rvb_base.h"
+#include "rvb/rvb_seat.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -782,6 +784,15 @@ bool CEZ2_Player::GetInVehicle( IServerVehicle *pVehicle, int nRole )
 {
 	if (!BaseClass::GetInVehicle( pVehicle, nRole ))
 		return false;
+
+	if ( pVehicle )
+	{
+		CRVBSeat *pSeat = dynamic_cast<CRVBSeat *>( pVehicle->GetVehicleEnt() );
+		if ( pSeat && pSeat->GetParentVehicle() )
+		{
+			pSeat->GetParentVehicle()->SyncGlassToPlayer( this );
+		}
+	}
 
 	// See MIN_HUDHINT_DISPLAY_TIME in basecombatweapon_shared.cpp
 	if (g_SightHintEnterVehicle.flLastHintTime != 0 && gpGlobals->curtime - g_SightHintEnterVehicle.flLastHintTime < 7.0f)

@@ -52,6 +52,10 @@ void RegisterUserMessages( void )
 	usermessages->Register( "AchievementEvent", -1 );
 	usermessages->Register( "UpdateJalopyRadar", -1 );
 
+	// RVB breakable glass sync
+	usermessages->Register( "RVBGlassHit", -1 );
+	usermessages->Register( "RVBGlassPane", -1 );
+
 #ifdef EZ2
 	usermessages->Register( "SLAMExploded", 1 );
 #endif

@@ -298,7 +298,7 @@ public:
 #endif
 
 	const impactdamagetable_t &GetPhysicsImpactDamageTable();
-	virtual int			OnTakeDamage( const CTakeDamageInfo &info );
+	virtual int			OnTakeDamage( const CTakeDamageInfo &info ); // RVB crew protection & clamp
 	virtual int			OnTakeDamage_Alive( const CTakeDamageInfo &info );
 	virtual void		OnDamagedByExplosion( const CTakeDamageInfo &info );
 	bool				ShouldShootMissTarget( CBaseCombatCharacter *pAttacker );

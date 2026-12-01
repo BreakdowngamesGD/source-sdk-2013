@@ -11,6 +11,7 @@
 #include <windows.h>
 #endif
 #include "cbase.h"
+#include "in_buttons.h"
 #include "hud.h"
 #include "cdll_int.h"
 #include "kbutton.h"
@@ -452,6 +453,17 @@ void CInput::ScaleMouse( float *x, float *y )
 //-----------------------------------------------------------------------------
 void CInput::ApplyMouse( QAngle& viewangles, CUserCmd *cmd, float mouse_x, float mouse_y )
 {
+
+	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
+	if (pPlayer && (pPlayer->m_nButtons & IN_USE) && (pPlayer->m_nButtons & IN_ATTACK))
+	{
+		C_BaseCombatWeapon* pWeapon = pPlayer->GetActiveWeapon();
+		if (pWeapon && FClassnameIs(pWeapon, "weapon_physgun"))
+		{
+			return;
+		}
+	}
+
 	if ( !((in_strafe.state & 1) || lookstrafe.GetInt()) )
 	{
 #ifdef PORTAL

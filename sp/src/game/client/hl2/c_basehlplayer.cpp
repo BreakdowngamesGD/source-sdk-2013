@@ -11,6 +11,7 @@
 #include "c_ai_basenpc.h"
 #include "in_buttons.h"
 #include "collisionutils.h"
+#include "rvb/rvb_camera.h"
 #ifdef EZ2
 #include "view_scene.h"
 #include "viewrender.h"
@@ -676,6 +677,8 @@ void C_BaseHLPlayer::PerformClientSideNPCSpeedModifiers( float flFrameTime, CUse
 bool C_BaseHLPlayer::CreateMove( float flInputSampleTime, CUserCmd *pCmd )
 {
 	bool bResult = BaseClass::CreateMove( flInputSampleTime, pCmd );
+
+	RVB_ClientCreateMove( flInputSampleTime, pCmd );
 
 	if ( !IsInAVehicle() )
 	{

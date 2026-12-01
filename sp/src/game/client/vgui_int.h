@@ -28,4 +28,8 @@ void VGUI_DestroyClientDLLRootPanel( void );
 void VGui_PreRender();
 void VGui_PostRender();
 
+// RVB VGUI panels
+void RVB_CreateVGUIPanels( vgui::VPANEL parent );
+void RVB_DestroyVGUIPanels();
+
 #endif // VGUI_INT_H

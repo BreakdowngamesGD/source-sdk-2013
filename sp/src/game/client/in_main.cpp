@@ -26,6 +26,7 @@
 #include <voice_status.h>
 #include "cam_thirdperson.h"
 #include "inputsystem/iinputsystem.h"
+#include "rvb/rvb_camera.h"
 
 // inventory
 #ifdef EZ2
@@ -1035,7 +1036,20 @@ void CInput::ControllerMove( float frametime, CUserCmd *cmd )
 	{
 		if ( !m_fCameraInterceptingMouse && m_fMouseActive )
 		{
-			MouseMove( cmd);
+			if ( RVB_IsHeliMouseActive() )
+			{
+				int rx = 0, ry = 0;
+				inputsystem->GetRawMouseAccumulators( rx, ry );
+				float mx = 0.0f, my = 0.0f;
+				GetAccumulatedMouseDeltasAndResetAccumulators( &mx, &my );
+				if ( rx || ry ) { mx = (float)rx; my = (float)ry; }
+				ResetMouse();
+				RVB_FilterHeliMouseInput( mx, my );
+			}
+			else
+			{
+				MouseMove( cmd );
+			}
 		}
 	}
 

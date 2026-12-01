@@ -18,4 +18,8 @@
 extern kbutton_t in_commandermousemove;
 extern kbutton_t in_ducktoggle;
 
+// RVB helicopter mouse cyclic filter (implemented in rvb_camera.cpp)
+extern bool RVB_IsHeliMouseActive();
+extern void RVB_FilterHeliMouseInput( float &dx, float &dy );
+
 #endif // IN_MAIN_H
