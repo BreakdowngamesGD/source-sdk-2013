@@ -1,42 +1,95 @@
 from pathlib import Path
 import shutil
 
-# 1. Configure your folders and target filenames
+# 1. Configure your folders and output directory
 ROOT_DIR = Path(__file__).parent.resolve()
-TARGET_SUBDIR = ROOT_DIR / "src"  # <-- Change this
+TARGET_SUBDIR = ROOT_DIR / "src"
+EXPORT_DIR = ROOT_DIR / "exported_modelpack_npc_files"
 
-# Put the exact .cpp and .h filenames you want to copy here
-TARGET_FILES = {
-    "ai_navigator.h",
-    "ai_localnavigator.h",
-    "ai_localnavigator.cpp",
-    "ai_moveprobe.h",
-    "ai_moveprobe.cpp",
-    "ai_pathfinder.h",
-    "physics_npc_solver.h",
-    "physics_npc_solver.cpp",
-    "DetourNavMeshQuery.h",
-    "DetourNavMeshQuery.cpp",
-    "DetourNavMeshBuilder.h",
-    "Recast.h",
+# Exact filenames (case-insensitive) to export
+EXACT_FILES = {
+    # --- Combine & Combine Variant NPCs ---
+    "npc_combine.h",
+    "npc_combine.cpp",
+    "npc_combines.h",
+    "npc_combines.cpp",
+
+    # --- Metropolice / Metrocop NPCs ---
+    "npc_metropolice.h",
+    "npc_metropolice.cpp",
+
+    # --- Base NPC, Spawning & Model/Skin Logic ---
     "ai_basenpc.h",
+    "ai_basenpc.cpp",
+    "ai_basenpc_squad.h",
+    "ai_basenpc_squad.cpp",
     "basecombatcharacter.h",
-    "baseentity.h",
-    "vehicle_base.h",
-    "fourwheelvehiclephysics.h",
-    "basecombatweapon.h",
-    "func_tank.h",
-    "c_baseentity.h",
-    "DetourTileCache.h",
-    "DetourTileCache.cpp",
-    "DetourTileCacheBuilder.h",
-    "DetourTileCacheBuilder.cpp",
-    "DetourCrowd.h",
-    "DetourCrowd.cpp",
-    "DetourObstacleAvoidance.h",
-    "DetourObstacleAvoidance.cpp",
+    "basecombatcharacter.cpp",
+    "baseanimating.h",
+    "baseanimating.cpp",
+    "c_baseanimating.h",
+    "c_baseanimating.cpp",
+    "c_ai_basenpc.h",
+    "c_ai_basenpc.cpp",
+    "c_npc_combine.cpp",
+    "c_npc_metropolice.cpp",
+
+    # --- KeyValues / ConVars / Shared Helpers ---
+    "keyvalues.h",
+    "convar.h",
+    "baseparticleentity.h",
+
+    # --- Client / VGUI / Menu Files (adjust if your menu uses custom names) ---
+    "vgui_helpers.h",
+    "vgui_helpers.cpp",
+    "gameui_interface.h",
+    "gameui_interface.cpp",
+
+    # --- EZ2 / Episodic / HL2 VPC Project Files ---
+    "client_ez2.vpc",
+    "client_episodic.vpc",
+    "client_hl2mp.vpc",
     "server_ez2.vpc",
+    "server_episodic.vpc",
+    "server_hl2mp.vpc",
 }
+
+# Optional: match any file whose lowercase name contains any of these substrings
+# Set USE_KEYWORD_MATCH = False if you only want EXACT_FILES
+USE_KEYWORD_MATCH = True
+KEYWORD_SUBSTRINGS = (
+    "skinpack",
+    "modelpack",
+    "combine",
+    "metropolice",
+    "metrocop",
+)
+
+# Optional: skip huge build/intermediate/third-party folders if present inside src
+SKIP_DIR_NAMES = {
+    ".git",
+    ".vs",
+    "obj",
+    "debug",
+    "release",
+    "thirdparty",
+    "detour",
+    "recast",
+}
+
+
+def should_skip_path(file_path: Path) -> bool:
+    parts_lower = {part.lower() for part in file_path.parts}
+    return any(skip in parts_lower for skip in SKIP_DIR_NAMES)
+
+
+def matches_target(file_path: Path, exact_lower: set[str]) -> bool:
+    name_lower = file_path.name.lower()
+    if name_lower in exact_lower:
+        return True
+    if USE_KEYWORD_MATCH and any(kw in name_lower for kw in KEYWORD_SUBSTRINGS):
+        return True
+    return False
 
 
 def export_targeted_files():
@@ -44,30 +97,29 @@ def export_targeted_files():
         print(f"Error: Subdirectory '{TARGET_SUBDIR}' not found.")
         return
 
-    # Normalize target names to lowercase for reliable matching on Windows
-    target_names_lower = {name.lower() for name in TARGET_FILES}
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    exact_lower = {name.lower() for name in EXACT_FILES}
     copied_count = 0
 
-    # 2. Recursively search the subdirectory and all child folders
     for file_path in TARGET_SUBDIR.rglob("*"):
-        if file_path.is_file() and file_path.name.lower() in target_names_lower:
+        if not file_path.is_file():
+            continue
+        if should_skip_path(file_path):
+            continue
+        if matches_target(file_path, exact_lower):
+            base_name = f"{file_path.name}.txt"
+            dest_path = EXPORT_DIR / base_name
 
-            # Create the new .txt filename (e.g., player.cpp -> player.cpp.txt)
-            new_filename = f"{file_path.name}.txt"
-            dest_path = ROOT_DIR / new_filename
-
-            # 3. Prevent overwriting if multiple subfolders contain a matching filename
             counter = 1
             while dest_path.exists():
-                dest_path = ROOT_DIR / f"{file_path.name}_{counter}.txt"
+                dest_path = EXPORT_DIR / f"{file_path.name}_{counter}.txt"
                 counter += 1
 
-            # 4. Copy the file to the root folder
             shutil.copy2(file_path, dest_path)
-            print(f"Copied: {file_path.relative_to(ROOT_DIR)} -> {dest_path.name}")
+            print(f"Copied: {file_path.relative_to(ROOT_DIR)} -> {dest_path.relative_to(ROOT_DIR)}")
             copied_count += 1
 
-    print(f"\nDone! Exported {copied_count} files to {ROOT_DIR}")
+    print(f"\nDone! Exported {copied_count} files to {EXPORT_DIR}")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,8 @@
 #include <voice_status.h>
 #include "cam_thirdperson.h"
 #include "inputsystem/iinputsystem.h"
-#include "rvb/rvb_camera.h"
+
+extern bool Physgun_IsHoldingObject(C_BasePlayer* pPlayer);
 
 // inventory
 #ifdef EZ2
@@ -76,38 +77,39 @@ extern ConVar cam_idealyaw;
 int g_iAlive = 1;
 
 static int s_ClearInputState = 0;
+static int s_PhysgunWheelBits = 0;
 
 // Defined in pm_math.c
-float anglemod( float a );
+float anglemod(float a);
 
 // FIXME void V_Init( void );
 static int in_impulse = 0;
 static int in_cancel = 0;
 
-ConVar cl_anglespeedkey( "cl_anglespeedkey", "0.67", 0 );
-ConVar cl_yawspeed( "cl_yawspeed", "210", FCVAR_NONE, "Client yaw speed.", true, -100000, true, 100000 );
-ConVar cl_pitchspeed( "cl_pitchspeed", "225", FCVAR_NONE, "Client pitch speed.", true, -100000, true, 100000 );
-ConVar cl_pitchdown( "cl_pitchdown", "89", FCVAR_CHEAT );
-ConVar cl_pitchup( "cl_pitchup", "89", FCVAR_CHEAT );
+ConVar cl_anglespeedkey("cl_anglespeedkey", "0.67", 0);
+ConVar cl_yawspeed("cl_yawspeed", "210", FCVAR_NONE, "Client yaw speed.", true, -100000, true, 100000);
+ConVar cl_pitchspeed("cl_pitchspeed", "225", FCVAR_NONE, "Client pitch speed.", true, -100000, true, 100000);
+ConVar cl_pitchdown("cl_pitchdown", "89", FCVAR_CHEAT);
+ConVar cl_pitchup("cl_pitchup", "89", FCVAR_CHEAT);
 #if defined( CSTRIKE_DLL )
-ConVar cl_sidespeed( "cl_sidespeed", "400", FCVAR_CHEAT );
-ConVar cl_upspeed( "cl_upspeed", "320", FCVAR_ARCHIVE|FCVAR_CHEAT );
-ConVar cl_forwardspeed( "cl_forwardspeed", "400", FCVAR_ARCHIVE|FCVAR_CHEAT );
-ConVar cl_backspeed( "cl_backspeed", "400", FCVAR_ARCHIVE|FCVAR_CHEAT );
+ConVar cl_sidespeed("cl_sidespeed", "400", FCVAR_CHEAT);
+ConVar cl_upspeed("cl_upspeed", "320", FCVAR_ARCHIVE | FCVAR_CHEAT);
+ConVar cl_forwardspeed("cl_forwardspeed", "400", FCVAR_ARCHIVE | FCVAR_CHEAT);
+ConVar cl_backspeed("cl_backspeed", "400", FCVAR_ARCHIVE | FCVAR_CHEAT);
 #else
-ConVar cl_sidespeed( "cl_sidespeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT );
-ConVar cl_upspeed( "cl_upspeed", "320", FCVAR_REPLICATED | FCVAR_CHEAT );
-ConVar cl_forwardspeed( "cl_forwardspeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT );
-ConVar cl_backspeed( "cl_backspeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT );
+ConVar cl_sidespeed("cl_sidespeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT);
+ConVar cl_upspeed("cl_upspeed", "320", FCVAR_REPLICATED | FCVAR_CHEAT);
+ConVar cl_forwardspeed("cl_forwardspeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT);
+ConVar cl_backspeed("cl_backspeed", "450", FCVAR_REPLICATED | FCVAR_CHEAT);
 #endif // CSTRIKE_DLL
-ConVar lookspring( "lookspring", "0", FCVAR_ARCHIVE );
-ConVar lookstrafe( "lookstrafe", "0", FCVAR_ARCHIVE );
-ConVar in_joystick( "joystick","0", FCVAR_ARCHIVE );
+ConVar lookspring("lookspring", "0", FCVAR_ARCHIVE);
+ConVar lookstrafe("lookstrafe", "0", FCVAR_ARCHIVE);
+ConVar in_joystick("joystick", "0", FCVAR_ARCHIVE);
 
-ConVar thirdperson_platformer( "thirdperson_platformer", "0", 0, "Player will aim in the direction they are moving." );
-ConVar thirdperson_screenspace( "thirdperson_screenspace", "0", 0, "Movement will be relative to the camera, eg: left means screen-left" );
+ConVar thirdperson_platformer("thirdperson_platformer", "0", 0, "Player will aim in the direction they are moving.");
+ConVar thirdperson_screenspace("thirdperson_screenspace", "0", 0, "Movement will be relative to the camera, eg: left means screen-left");
 
-ConVar sv_noclipduringpause( "sv_noclipduringpause", "0", FCVAR_REPLICATED | FCVAR_CHEAT, "If cheats are enabled, then you can noclip with the game paused (for doing screenshots, etc.)." );
+ConVar sv_noclipduringpause("sv_noclipduringpause", "0", FCVAR_REPLICATED | FCVAR_CHEAT, "If cheats are enabled, then you can noclip with the game paused (for doing screenshots, etc.).");
 
 extern ConVar cl_mouselook;
 
@@ -144,7 +146,7 @@ kbutton_t	in_back;
 kbutton_t	in_moveleft;
 kbutton_t	in_moveright;
 // Display the netgraph
-kbutton_t	in_graph;  
+kbutton_t	in_graph;
 kbutton_t	in_joyspeed;		// auto-speed key from the joystick (only works for player movement, not vehicles)
 
 static	kbutton_t	in_klook;
@@ -180,17 +182,17 @@ kbutton_t	in_resetcamera;
 IN_CenterView_f
 ===========
 */
-void IN_CenterView_f (void)
+void IN_CenterView_f(void)
 {
 	QAngle viewangles;
 
-	if ( UsingMouselook() == false )
+	if (UsingMouselook() == false)
 	{
-		if ( !::input->CAM_InterceptingMouse() )
+		if (!::input->CAM_InterceptingMouse())
 		{
-			engine->GetViewAngles( viewangles );
+			engine->GetViewAngles(viewangles);
 			viewangles[PITCH] = 0;
-			engine->SetViewAngles( viewangles );
+			engine->SetViewAngles(viewangles);
 		}
 	}
 }
@@ -200,7 +202,7 @@ void IN_CenterView_f (void)
 IN_Joystick_Advanced_f
 ===========
 */
-void IN_Joystick_Advanced_f (void)
+void IN_Joystick_Advanced_f(void)
 {
 	::input->Joystick_Advanced();
 }
@@ -214,56 +216,56 @@ Removes references to +use and replaces them with the keyname in the output stri
 NOTE:  Only works for text with +word in it.
 ============
 */
-int KB_ConvertString( char *in, char **ppout )
+int KB_ConvertString(char* in, char** ppout)
 {
-	char sz[ 4096 ];
-	char binding[ 64 ];
-	char *p;
-	char *pOut;
-	char *pEnd;
-	const char *pBinding;
+	char sz[4096];
+	char binding[64];
+	char* p;
+	char* pOut;
+	char* pEnd;
+	const char* pBinding;
 
-	if ( !ppout )
+	if (!ppout)
 		return 0;
 
 	*ppout = NULL;
 	p = in;
 	pOut = sz;
-	while ( *p )
+	while (*p)
 	{
-		if ( *p == '+' )
+		if (*p == '+')
 		{
 			pEnd = binding;
-			while ( *p && ( V_isalnum( *p ) || ( pEnd == binding ) ) && ( ( pEnd - binding ) < 63 ) )
+			while (*p && (V_isalnum(*p) || (pEnd == binding)) && ((pEnd - binding) < 63))
 			{
 				*pEnd++ = *p++;
 			}
 
-			*pEnd =  '\0';
+			*pEnd = '\0';
 
 			pBinding = NULL;
-			if ( strlen( binding + 1 ) > 0 )
+			if (strlen(binding + 1) > 0)
 			{
 				// See if there is a binding for binding?
-				pBinding = engine->Key_LookupBinding( binding + 1 );
+				pBinding = engine->Key_LookupBinding(binding + 1);
 			}
 
-			if ( pBinding )
+			if (pBinding)
 			{
 				*pOut++ = '[';
-				pEnd = (char *)pBinding;
+				pEnd = (char*)pBinding;
 			}
 			else
 			{
 				pEnd = binding;
 			}
 
-			while ( *pEnd )
+			while (*pEnd)
 			{
 				*pOut++ = *pEnd++;
 			}
 
-			if ( pBinding )
+			if (pBinding)
 			{
 				*pOut++ = ']';
 			}
@@ -276,9 +278,9 @@ int KB_ConvertString( char *in, char **ppout )
 
 	*pOut = '\0';
 
-	int maxlen = strlen( sz ) + 1;
-	pOut = ( char * )malloc( maxlen );
-	Q_strncpy( pOut, sz, maxlen );
+	int maxlen = strlen(sz) + 1;
+	pOut = (char*)malloc(maxlen);
+	Q_strncpy(pOut, sz, maxlen);
 	*ppout = pOut;
 
 	return 1;
@@ -291,13 +293,13 @@ FindKey
 Allows the engine to request a kbutton handler by name, if the key exists.
 ==============================
 */
-kbutton_t *CInput::FindKey( const char *name )
+kbutton_t* CInput::FindKey(const char* name)
 {
-	CKeyboardKey *p;
+	CKeyboardKey* p;
 	p = m_pKeys;
-	while ( p )
+	while (p)
 	{
-		if ( !Q_stricmp( name, p->name ) )
+		if (!Q_stricmp(name, p->name))
 		{
 			return p->pkey;
 		}
@@ -314,19 +316,19 @@ AddKeyButton
 Add a kbutton_t * to the list of pointers the engine can retrieve via KB_Find
 ============
 */
-void CInput::AddKeyButton( const char *name, kbutton_t *pkb )
+void CInput::AddKeyButton(const char* name, kbutton_t* pkb)
 {
-	CKeyboardKey *p;	
-	kbutton_t *kb;
+	CKeyboardKey* p;
+	kbutton_t* kb;
 
-	kb = FindKey( name );
-	
-	if ( kb )
+	kb = FindKey(name);
+
+	if (kb)
 		return;
 
 	p = new CKeyboardKey;
 
-	Q_strncpy( p->name, name, sizeof( p->name ) );
+	Q_strncpy(p->name, name, sizeof(p->name));
 	p->pkey = pkb;
 
 	p->next = m_pKeys;
@@ -336,7 +338,7 @@ void CInput::AddKeyButton( const char *name, kbutton_t *pkb )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CInput::CInput( void )
+CInput::CInput(void)
 {
 	m_pCommands = NULL;
 	m_pCameraThirdData = NULL;
@@ -346,7 +348,7 @@ CInput::CInput( void )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-CInput::~CInput( void )
+CInput::~CInput(void)
 {
 }
 
@@ -357,12 +359,12 @@ Init_Keyboard
 Add kbutton_t definitions that the engine can query if needed
 ============
 */
-void CInput::Init_Keyboard( void )
+void CInput::Init_Keyboard(void)
 {
 	m_pKeys = NULL;
 
-	AddKeyButton( "in_graph", &in_graph );
-	AddKeyButton( "in_jlook", &in_jlook );
+	AddKeyButton("in_graph", &in_graph);
+	AddKeyButton("in_jlook", &in_jlook);
 }
 
 /*
@@ -372,11 +374,11 @@ Shutdown_Keyboard
 Clear kblist
 ============
 */
-void CInput::Shutdown_Keyboard( void )
+void CInput::Shutdown_Keyboard(void)
 {
-	CKeyboardKey *p, *n;
+	CKeyboardKey* p, * n;
 	p = m_pKeys;
-	while ( p )
+	while (p)
 	{
 		n = p->next;
 		delete p;
@@ -390,30 +392,30 @@ void CInput::Shutdown_Keyboard( void )
 KeyDown
 ============
 */
-void KeyDown( kbutton_t *b, const char *c )
+void KeyDown(kbutton_t* b, const char* c)
 {
 	int		k = -1;
-	if ( c && c[0] )
+	if (c && c[0])
 	{
 		k = atoi(c);
 	}
 
 	if (k == b->down[0] || k == b->down[1])
 		return;		// repeating key
-	
+
 	if (!b->down[0])
 		b->down[0] = k;
 	else if (!b->down[1])
 		b->down[1] = k;
 	else
 	{
-		if ( c[0] )
+		if (c[0])
 		{
-			DevMsg( 1,"Three keys down for a button '%c' '%c' '%c'!\n", b->down[0], b->down[1], c[0]);
+			DevMsg(1, "Three keys down for a button '%c' '%c' '%c'!\n", b->down[0], b->down[1], c[0]);
 		}
 		return;
 	}
-	
+
 	if (b->state & 1)
 		return;		// still down
 	b->state |= 1 + 2;	// down + impulse down
@@ -424,9 +426,9 @@ void KeyDown( kbutton_t *b, const char *c )
 KeyUp
 ============
 */
-void KeyUp( kbutton_t *b, const char *c )
-{	
-	if ( !c || !c[0] )
+void KeyUp(kbutton_t* b, const char* c)
+{
+	if (!c || !c[0])
 	{
 		b->down[0] = b->down[1] = 0;
 		b->state = 4;	// impulse up
@@ -455,144 +457,144 @@ void KeyUp( kbutton_t *b, const char *c )
 	b->state |= 4; 		// impulse up
 }
 
-void IN_CommanderMouseMoveDown( const CCommand &args ) {KeyDown(&in_commandermousemove, args[1] );}
-void IN_CommanderMouseMoveUp( const CCommand &args ) {KeyUp(&in_commandermousemove, args[1] );}
-void IN_BreakDown( const CCommand &args ) { KeyDown( &in_break , args[1] );}
-void IN_BreakUp( const CCommand &args )
-{ 
-	KeyUp( &in_break, args[1] ); 
+void IN_CommanderMouseMoveDown(const CCommand& args) { KeyDown(&in_commandermousemove, args[1]); }
+void IN_CommanderMouseMoveUp(const CCommand& args) { KeyUp(&in_commandermousemove, args[1]); }
+void IN_BreakDown(const CCommand& args) { KeyDown(&in_break, args[1]); }
+void IN_BreakUp(const CCommand& args)
+{
+	KeyUp(&in_break, args[1]);
 #if defined( _DEBUG )
 	DebuggerBreak();
 #endif
 };
-void IN_KLookDown ( const CCommand &args ) {KeyDown(&in_klook, args[1] );}
-void IN_KLookUp ( const CCommand &args ) {KeyUp(&in_klook, args[1] );}
-void IN_JLookDown ( const CCommand &args ) {KeyDown(&in_jlook, args[1] );}
-void IN_JLookUp ( const CCommand &args ) {KeyUp(&in_jlook, args[1] );}
-void IN_UpDown( const CCommand &args ) {KeyDown(&in_up, args[1] );}
-void IN_UpUp( const CCommand &args ) {KeyUp(&in_up, args[1] );}
-void IN_DownDown( const CCommand &args ) {KeyDown(&in_down, args[1] );}
-void IN_DownUp( const CCommand &args ) {KeyUp(&in_down, args[1] );}
-void IN_LeftDown( const CCommand &args ) {KeyDown(&in_left, args[1] );}
-void IN_LeftUp( const CCommand &args ) {KeyUp(&in_left, args[1] );}
-void IN_RightDown( const CCommand &args ) {KeyDown(&in_right, args[1] );}
-void IN_RightUp( const CCommand &args ) {KeyUp(&in_right, args[1] );}
-void IN_ForwardDown( const CCommand &args ) {KeyDown(&in_forward, args[1] );}
-void IN_ForwardUp( const CCommand &args ) {KeyUp(&in_forward, args[1] );}
-void IN_BackDown( const CCommand &args ) {KeyDown(&in_back, args[1] );}
-void IN_BackUp( const CCommand &args ) {KeyUp(&in_back, args[1] );}
-void IN_LookupDown( const CCommand &args ) {KeyDown(&in_lookup, args[1] );}
-void IN_LookupUp( const CCommand &args ) {KeyUp(&in_lookup, args[1] );}
-void IN_LookdownDown( const CCommand &args ) {KeyDown(&in_lookdown, args[1] );}
-void IN_LookdownUp( const CCommand &args ) {KeyUp(&in_lookdown, args[1] );}
-void IN_MoveleftDown( const CCommand &args ) {KeyDown(&in_moveleft, args[1] );}
-void IN_MoveleftUp( const CCommand &args ) {KeyUp(&in_moveleft, args[1] );}
-void IN_MoverightDown( const CCommand &args ) {KeyDown(&in_moveright, args[1] );}
-void IN_MoverightUp( const CCommand &args ) {KeyUp(&in_moveright, args[1] );}
-void IN_WalkDown( const CCommand &args ) {KeyDown(&in_walk, args[1] );}
-void IN_WalkUp( const CCommand &args ) {KeyUp(&in_walk, args[1] );}
-void IN_SpeedDown( const CCommand &args ) {KeyDown(&in_speed, args[1] );}
-void IN_SpeedUp( const CCommand &args ) {KeyUp(&in_speed, args[1] );}
-void IN_StrafeDown( const CCommand &args ) {KeyDown(&in_strafe, args[1] );}
-void IN_StrafeUp( const CCommand &args ) {KeyUp(&in_strafe, args[1] );}
-void IN_Attack2Down( const CCommand &args ) { KeyDown(&in_attack2, args[1] );}
-void IN_Attack2Up( const CCommand &args ) {KeyUp(&in_attack2, args[1] );}
-void IN_UseDown ( const CCommand &args ) {KeyDown(&in_use, args[1] );}
-void IN_UseUp ( const CCommand &args ) {KeyUp(&in_use, args[1] );}
-void IN_JumpDown ( const CCommand &args ) {KeyDown(&in_jump, args[1] );}
-void IN_JumpUp ( const CCommand &args ) {KeyUp(&in_jump, args[1] );}
-void IN_DuckDown( const CCommand &args ) {KeyDown(&in_duck, args[1] );}
-void IN_DuckUp( const CCommand &args ) {KeyUp(&in_duck, args[1] );}
-void IN_ReloadDown( const CCommand &args ) {KeyDown(&in_reload, args[1] );}
-void IN_ReloadUp( const CCommand &args ) {KeyUp(&in_reload, args[1] );}
-void IN_Alt1Down( const CCommand &args ) {KeyDown(&in_alt1, args[1] );}
-void IN_Alt1Up( const CCommand &args ) {KeyUp(&in_alt1, args[1] );}
-void IN_Alt2Down( const CCommand &args ) {KeyDown(&in_alt2, args[1] );}
-void IN_Alt2Up( const CCommand &args ) {KeyUp(&in_alt2, args[1] );}
-void IN_GraphDown( const CCommand &args ) {KeyDown(&in_graph, args[1] );}
-void IN_GraphUp( const CCommand &args ) {KeyUp(&in_graph, args[1] );}
-void IN_ZoomDown( const CCommand &args ) {KeyDown(&in_zoom, args[1] );}
-void IN_ZoomUp( const CCommand &args ) {KeyUp(&in_zoom, args[1] );}
-void IN_Grenade1Up( const CCommand &args ) { KeyUp( &in_grenade1, args[1] ); }
-void IN_Grenade1Down( const CCommand &args ) { KeyDown( &in_grenade1, args[1] ); }
-void IN_Grenade2Up( const CCommand &args ) { KeyUp( &in_grenade2, args[1] ); }
-void IN_Grenade2Down( const CCommand &args ) { KeyDown( &in_grenade2, args[1] ); }
-void IN_XboxStub( const CCommand &args ) { /*do nothing*/ }
-void IN_Attack3Down( const CCommand &args ) { KeyDown(&in_attack3, args[1] );}
-void IN_Attack3Up( const CCommand &args ) { KeyUp(&in_attack3, args[1] );}
+void IN_KLookDown(const CCommand& args) { KeyDown(&in_klook, args[1]); }
+void IN_KLookUp(const CCommand& args) { KeyUp(&in_klook, args[1]); }
+void IN_JLookDown(const CCommand& args) { KeyDown(&in_jlook, args[1]); }
+void IN_JLookUp(const CCommand& args) { KeyUp(&in_jlook, args[1]); }
+void IN_UpDown(const CCommand& args) { KeyDown(&in_up, args[1]); }
+void IN_UpUp(const CCommand& args) { KeyUp(&in_up, args[1]); }
+void IN_DownDown(const CCommand& args) { KeyDown(&in_down, args[1]); }
+void IN_DownUp(const CCommand& args) { KeyUp(&in_down, args[1]); }
+void IN_LeftDown(const CCommand& args) { KeyDown(&in_left, args[1]); }
+void IN_LeftUp(const CCommand& args) { KeyUp(&in_left, args[1]); }
+void IN_RightDown(const CCommand& args) { KeyDown(&in_right, args[1]); }
+void IN_RightUp(const CCommand& args) { KeyUp(&in_right, args[1]); }
+void IN_ForwardDown(const CCommand& args) { KeyDown(&in_forward, args[1]); }
+void IN_ForwardUp(const CCommand& args) { KeyUp(&in_forward, args[1]); }
+void IN_BackDown(const CCommand& args) { KeyDown(&in_back, args[1]); }
+void IN_BackUp(const CCommand& args) { KeyUp(&in_back, args[1]); }
+void IN_LookupDown(const CCommand& args) { KeyDown(&in_lookup, args[1]); }
+void IN_LookupUp(const CCommand& args) { KeyUp(&in_lookup, args[1]); }
+void IN_LookdownDown(const CCommand& args) { KeyDown(&in_lookdown, args[1]); }
+void IN_LookdownUp(const CCommand& args) { KeyUp(&in_lookdown, args[1]); }
+void IN_MoveleftDown(const CCommand& args) { KeyDown(&in_moveleft, args[1]); }
+void IN_MoveleftUp(const CCommand& args) { KeyUp(&in_moveleft, args[1]); }
+void IN_MoverightDown(const CCommand& args) { KeyDown(&in_moveright, args[1]); }
+void IN_MoverightUp(const CCommand& args) { KeyUp(&in_moveright, args[1]); }
+void IN_WalkDown(const CCommand& args) { KeyDown(&in_walk, args[1]); }
+void IN_WalkUp(const CCommand& args) { KeyUp(&in_walk, args[1]); }
+void IN_SpeedDown(const CCommand& args) { KeyDown(&in_speed, args[1]); }
+void IN_SpeedUp(const CCommand& args) { KeyUp(&in_speed, args[1]); }
+void IN_StrafeDown(const CCommand& args) { KeyDown(&in_strafe, args[1]); }
+void IN_StrafeUp(const CCommand& args) { KeyUp(&in_strafe, args[1]); }
+void IN_Attack2Down(const CCommand& args) { KeyDown(&in_attack2, args[1]); }
+void IN_Attack2Up(const CCommand& args) { KeyUp(&in_attack2, args[1]); }
+void IN_UseDown(const CCommand& args) { KeyDown(&in_use, args[1]); }
+void IN_UseUp(const CCommand& args) { KeyUp(&in_use, args[1]); }
+void IN_JumpDown(const CCommand& args) { KeyDown(&in_jump, args[1]); }
+void IN_JumpUp(const CCommand& args) { KeyUp(&in_jump, args[1]); }
+void IN_DuckDown(const CCommand& args) { KeyDown(&in_duck, args[1]); }
+void IN_DuckUp(const CCommand& args) { KeyUp(&in_duck, args[1]); }
+void IN_ReloadDown(const CCommand& args) { KeyDown(&in_reload, args[1]); }
+void IN_ReloadUp(const CCommand& args) { KeyUp(&in_reload, args[1]); }
+void IN_Alt1Down(const CCommand& args) { KeyDown(&in_alt1, args[1]); }
+void IN_Alt1Up(const CCommand& args) { KeyUp(&in_alt1, args[1]); }
+void IN_Alt2Down(const CCommand& args) { KeyDown(&in_alt2, args[1]); }
+void IN_Alt2Up(const CCommand& args) { KeyUp(&in_alt2, args[1]); }
+void IN_GraphDown(const CCommand& args) { KeyDown(&in_graph, args[1]); }
+void IN_GraphUp(const CCommand& args) { KeyUp(&in_graph, args[1]); }
+void IN_ZoomDown(const CCommand& args) { KeyDown(&in_zoom, args[1]); }
+void IN_ZoomUp(const CCommand& args) { KeyUp(&in_zoom, args[1]); }
+void IN_Grenade1Up(const CCommand& args) { KeyUp(&in_grenade1, args[1]); }
+void IN_Grenade1Down(const CCommand& args) { KeyDown(&in_grenade1, args[1]); }
+void IN_Grenade2Up(const CCommand& args) { KeyUp(&in_grenade2, args[1]); }
+void IN_Grenade2Down(const CCommand& args) { KeyDown(&in_grenade2, args[1]); }
+void IN_XboxStub(const CCommand& args) { /*do nothing*/ }
+void IN_Attack3Down(const CCommand& args) { KeyDown(&in_attack3, args[1]); }
+void IN_Attack3Up(const CCommand& args) { KeyUp(&in_attack3, args[1]); }
 
-void IN_DuckToggle( const CCommand &args ) 
-{ 
-	if ( ::input->KeyState(&in_ducktoggle) )
+void IN_DuckToggle(const CCommand& args)
+{
+	if (::input->KeyState(&in_ducktoggle))
 	{
-		KeyUp( &in_ducktoggle, args[1] ); 
+		KeyUp(&in_ducktoggle, args[1]);
 	}
 	else
 	{
-		KeyDown( &in_ducktoggle, args[1] ); 
+		KeyDown(&in_ducktoggle, args[1]);
 	}
 }
 
-void IN_AttackDown( const CCommand &args )
+void IN_AttackDown(const CCommand& args)
 {
-	KeyDown( &in_attack, args[1] );
+	KeyDown(&in_attack, args[1]);
 }
 
-void IN_AttackUp( const CCommand &args )
+void IN_AttackUp(const CCommand& args)
 {
-	KeyUp( &in_attack, args[1] );
+	KeyUp(&in_attack, args[1]);
 	in_cancel = 0;
 }
 
 // Special handling
-void IN_Cancel( const CCommand &args )
+void IN_Cancel(const CCommand& args)
 {
 	in_cancel = 1;
 }
 
-void IN_Impulse( const CCommand &args )
+void IN_Impulse(const CCommand& args)
 {
-	in_impulse = atoi( args[1] );
+	in_impulse = atoi(args[1]);
 }
 
-void IN_ScoreDown( const CCommand &args )
+void IN_ScoreDown(const CCommand& args)
 {
-	KeyDown( &in_score, args[1] );
-	if ( gViewPortInterface )
+	KeyDown(&in_score, args[1]);
+	if (gViewPortInterface)
 	{
-		gViewPortInterface->ShowPanel( PANEL_SCOREBOARD, true );
+		gViewPortInterface->ShowPanel(PANEL_SCOREBOARD, true);
 	}
 }
 
-void IN_ScoreUp( const CCommand &args )
+void IN_ScoreUp(const CCommand& args)
 {
-	KeyUp( &in_score, args[1] );
-	if ( gViewPortInterface )
+	KeyUp(&in_score, args[1]);
+	if (gViewPortInterface)
 	{
-		gViewPortInterface->ShowPanel( PANEL_SCOREBOARD, false );
+		gViewPortInterface->ShowPanel(PANEL_SCOREBOARD, false);
 		GetClientVoiceMgr()->StopSquelchMode();
 	}
 }
 
 #ifdef STEAM_INPUT
-static ConVar in_lookspin_speed( "in_lookspin_speed", "3.0", 0, "How much to multiply the camera speed in +lookspin." );
+static ConVar in_lookspin_speed("in_lookspin_speed", "3.0", 0, "How much to multiply the camera speed in +lookspin.");
 
 static float in_lookspin_time = 0.0f;
 
-void IN_LookSpinDown( const CCommand &args )
+void IN_LookSpinDown(const CCommand& args)
 {
-	KeyDown(&in_lookspin, args[1] );
+	KeyDown(&in_lookspin, args[1]);
 }
-void IN_LookSpinUp( const CCommand &args )
+void IN_LookSpinUp(const CCommand& args)
 {
-	KeyUp(&in_lookspin, args[1] );
+	KeyUp(&in_lookspin, args[1]);
 	in_lookspin_time = 0.0f;
 }
 
-static ConVar in_resetcamera_speed( "in_resetcamera_speed", "7.5", 0, "How much to multiply the camera speed in +resetcamera." );
+static ConVar in_resetcamera_speed("in_resetcamera_speed", "7.5", 0, "How much to multiply the camera speed in +resetcamera.");
 
-void IN_ResetCameraDown( const CCommand &args ) { KeyDown(&in_resetcamera, args[1] ); }
-void IN_ResetCameraUp( const CCommand &args ) { KeyUp(&in_resetcamera, args[1] ); }
+void IN_ResetCameraDown(const CCommand& args) { KeyDown(&in_resetcamera, args[1]); }
+void IN_ResetCameraUp(const CCommand& args) { KeyUp(&in_resetcamera, args[1]); }
 #endif
 
 
@@ -603,16 +605,25 @@ KeyEvent
 Return 1 to allow engine to process the key, otherwise, act on it as needed
 ============
 */
-int CInput::KeyEvent( int down, ButtonCode_t code, const char *pszCurrentBinding )
+int CInput::KeyEvent(int down, ButtonCode_t code, const char* pszCurrentBinding)
 {
 	// Deal with camera intercepting the mouse
-	if ( ( code == MOUSE_LEFT ) || ( code == MOUSE_RIGHT ) )
+	if ((code == MOUSE_LEFT) || (code == MOUSE_RIGHT))
 	{
-		if ( m_fCameraInterceptingMouse )
+		if (m_fCameraInterceptingMouse)
 			return 0;
 	}
 
-	if ( g_pClientMode )
+	if (down && !EZ2Inv_IsOpen() && (code == MOUSE_WHEEL_UP || code == MOUSE_WHEEL_DOWN))
+	{
+		if (Physgun_IsHoldingObject(C_BasePlayer::GetLocalPlayer()))
+		{
+			s_PhysgunWheelBits |= (code == MOUSE_WHEEL_UP) ? IN_WEAPON1 : IN_WEAPON2;
+			return 0;
+		}
+	}
+
+	if (g_pClientMode)
 		return g_pClientMode->KeyInput(down, code, pszCurrentBinding);
 
 	return 1;
@@ -630,53 +641,53 @@ Returns 0.25 if a key was pressed and released during the frame,
 1.0 if held for the entire time
 ===============
 */
-float CInput::KeyState ( kbutton_t *key )
+float CInput::KeyState(kbutton_t* key)
 {
 	float		val = 0.0;
 	int			impulsedown, impulseup, down;
-	
+
 	impulsedown = key->state & 2;
-	impulseup	= key->state & 4;
-	down		= key->state & 1;
-	
-	if ( impulsedown && !impulseup )
+	impulseup = key->state & 4;
+	down = key->state & 1;
+
+	if (impulsedown && !impulseup)
 	{
 		// pressed and held this frame?
 		val = down ? 0.5 : 0.0;
 	}
 
-	if ( impulseup && !impulsedown )
+	if (impulseup && !impulsedown)
 	{
 		// released this frame?
 		val = down ? 0.0 : 0.0;
 	}
 
-	if ( !impulsedown && !impulseup )
+	if (!impulsedown && !impulseup)
 	{
 		// held the entire frame?
 		val = down ? 1.0 : 0.0;
 	}
 
-	if ( impulsedown && impulseup )
+	if (impulsedown && impulseup)
 	{
-		if ( down )
+		if (down)
 		{
 			// released and re-pressed this frame
-			val = 0.75;	
+			val = 0.75;
 		}
 		else
 		{
 			// pressed and released this frame
-			val = 0.25;	
+			val = 0.25;
 		}
 	}
 
 	// clear impulses
-	key->state &= 1;		
+	key->state &= 1;
 	return val;
 }
 
-void CInput::IN_SetSampleTime( float frametime )
+void CInput::IN_SetSampleTime(float frametime)
 {
 	m_flKeyboardSampleTime = frametime;
 }
@@ -687,25 +698,25 @@ DetermineKeySpeed
 
 ==============================
 */
-static ConVar in_usekeyboardsampletime( "in_usekeyboardsampletime", "1", 0, "Use keyboard sample time smoothing." );
+static ConVar in_usekeyboardsampletime("in_usekeyboardsampletime", "1", 0, "Use keyboard sample time smoothing.");
 
-float CInput::DetermineKeySpeed( float frametime )
+float CInput::DetermineKeySpeed(float frametime)
 {
 
-	if ( in_usekeyboardsampletime.GetBool() )
+	if (in_usekeyboardsampletime.GetBool())
 	{
-		if ( m_flKeyboardSampleTime <= 0 )
+		if (m_flKeyboardSampleTime <= 0)
 			return 0.0f;
-	
-		frametime = MIN( m_flKeyboardSampleTime, frametime );
+
+		frametime = MIN(m_flKeyboardSampleTime, frametime);
 		m_flKeyboardSampleTime -= frametime;
 	}
-	
+
 	float speed;
 
 	speed = frametime;
 
-	if ( in_speed.state & 1 )
+	if (in_speed.state & 1)
 	{
 		speed *= cl_anglespeedkey.GetFloat();
 	}
@@ -719,18 +730,18 @@ AdjustYaw
 
 ==============================
 */
-void CInput::AdjustYaw( float speed, QAngle& viewangles )
+void CInput::AdjustYaw(float speed, QAngle& viewangles)
 {
-	if ( !(in_strafe.state & 1) )
+	if (!(in_strafe.state & 1))
 	{
-		viewangles[YAW] -= speed*cl_yawspeed.GetFloat() * KeyState (&in_right);
-		viewangles[YAW] += speed*cl_yawspeed.GetFloat() * KeyState (&in_left);
+		viewangles[YAW] -= speed * cl_yawspeed.GetFloat() * KeyState(&in_right);
+		viewangles[YAW] += speed * cl_yawspeed.GetFloat() * KeyState(&in_left);
 	}
 
 #ifdef STEAM_INPUT
-	if ( (in_lookspin.state & 1) )
+	if ((in_lookspin.state & 1))
 	{
-		C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+		C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
 		if (pPlayer && pPlayer->GetVehicle() && pPlayer->GetVehicle()->GetVehicleEnt())
 		{
 			// Players in vehicles don't need to reset their cameras
@@ -740,12 +751,12 @@ void CInput::AdjustYaw( float speed, QAngle& viewangles )
 		if (in_lookspin_time == 0.0f)
 		{
 			// Figure out how long it would take to turn around
-			in_lookspin_time = gpGlobals->curtime + (180.0f / (cl_yawspeed.GetFloat()*in_lookspin_speed.GetFloat()));
+			in_lookspin_time = gpGlobals->curtime + (180.0f / (cl_yawspeed.GetFloat() * in_lookspin_speed.GetFloat()));
 		}
 
 		if (in_lookspin_time > gpGlobals->curtime)
 		{
-			float flDelta = speed*cl_yawspeed.GetFloat()*in_lookspin_speed.GetFloat() * KeyState (&in_lookspin);
+			float flDelta = speed * cl_yawspeed.GetFloat() * in_lookspin_speed.GetFloat() * KeyState(&in_lookspin);
 
 			// Go right or left based on previous angles
 			if (AngleDistance(viewangles[YAW], m_angPreviousViewAngles[YAW]) > 0)
@@ -758,18 +769,18 @@ void CInput::AdjustYaw( float speed, QAngle& viewangles )
 
 	// thirdperson platformer mode
 	// use movement keys to aim the player relative to the thirdperson camera
-	if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
+	if (CAM_IsThirdPerson() && thirdperson_platformer.GetInt())
 	{
 		float side = KeyState(&in_moveleft) - KeyState(&in_moveright);
 		float forward = KeyState(&in_forward) - KeyState(&in_back);
 
-		if ( side || forward )
+		if (side || forward)
 		{
-			viewangles[YAW] = RAD2DEG(atan2(side, forward)) + g_ThirdPersonManager.GetCameraOffsetAngles()[ YAW ];
+			viewangles[YAW] = RAD2DEG(atan2(side, forward)) + g_ThirdPersonManager.GetCameraOffsetAngles()[YAW];
 		}
-		if ( side || forward || KeyState (&in_right) || KeyState (&in_left) )
+		if (side || forward || KeyState(&in_right) || KeyState(&in_left))
 		{
-			cam_idealyaw.SetValue( g_ThirdPersonManager.GetCameraOffsetAngles()[ YAW ] - viewangles[ YAW ] );
+			cam_idealyaw.SetValue(g_ThirdPersonManager.GetCameraOffsetAngles()[YAW] - viewangles[YAW]);
 		}
 	}
 }
@@ -780,43 +791,43 @@ AdjustPitch
 
 ==============================
 */
-void CInput::AdjustPitch( float speed, QAngle& viewangles )
+void CInput::AdjustPitch(float speed, QAngle& viewangles)
 {
 	// only allow keyboard looking if mouse look is disabled
-	if ( UsingMouselook() == false )
+	if (UsingMouselook() == false)
 	{
 		float	up, down;
 
-		if ( in_klook.state & 1 )
+		if (in_klook.state & 1)
 		{
-			view->StopPitchDrift ();
-			viewangles[PITCH] -= speed*cl_pitchspeed.GetFloat() * KeyState (&in_forward);
-			viewangles[PITCH] += speed*cl_pitchspeed.GetFloat() * KeyState (&in_back);
+			view->StopPitchDrift();
+			viewangles[PITCH] -= speed * cl_pitchspeed.GetFloat() * KeyState(&in_forward);
+			viewangles[PITCH] += speed * cl_pitchspeed.GetFloat() * KeyState(&in_back);
 		}
 
-		up		= KeyState ( &in_lookup );
-		down	= KeyState ( &in_lookdown );
-		
-		viewangles[PITCH] -= speed*cl_pitchspeed.GetFloat() * up;
-		viewangles[PITCH] += speed*cl_pitchspeed.GetFloat() * down;
+		up = KeyState(&in_lookup);
+		down = KeyState(&in_lookdown);
 
-		if ( up || down )
+		viewangles[PITCH] -= speed * cl_pitchspeed.GetFloat() * up;
+		viewangles[PITCH] += speed * cl_pitchspeed.GetFloat() * down;
+
+		if (up || down)
 		{
-			view->StopPitchDrift ();
+			view->StopPitchDrift();
 		}
-	}	
+	}
 
 #ifdef STEAM_INPUT
-	if ( (in_resetcamera.state & 1) )
+	if ((in_resetcamera.state & 1))
 	{
-		C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-		if( pPlayer && pPlayer->GetVehicle() && pPlayer->GetVehicle()->GetVehicleEnt() )
+		C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
+		if (pPlayer && pPlayer->GetVehicle() && pPlayer->GetVehicle()->GetVehicleEnt())
 		{
-			viewangles[PITCH] = FLerp( viewangles[PITCH], pPlayer->GetVehicle()->GetVehicleEnt()->GetAbsAngles()[PITCH], speed*KeyState (&in_resetcamera)*in_resetcamera_speed.GetFloat() );
+			viewangles[PITCH] = FLerp(viewangles[PITCH], pPlayer->GetVehicle()->GetVehicleEnt()->GetAbsAngles()[PITCH], speed * KeyState(&in_resetcamera) * in_resetcamera_speed.GetFloat());
 		}
 		else
 		{
-			viewangles[PITCH] = FLerp( viewangles[PITCH], 0.0f, speed*KeyState (&in_resetcamera)*in_resetcamera_speed.GetFloat() );
+			viewangles[PITCH] = FLerp(viewangles[PITCH], 0.0f, speed * KeyState(&in_resetcamera) * in_resetcamera_speed.GetFloat());
 		}
 	}
 #endif
@@ -828,23 +839,23 @@ ClampAngles
 
 ==============================
 */
-void CInput::ClampAngles( QAngle& viewangles )
+void CInput::ClampAngles(QAngle& viewangles)
 {
-	if ( viewangles[PITCH] > cl_pitchdown.GetFloat() )
+	if (viewangles[PITCH] > cl_pitchdown.GetFloat())
 	{
 		viewangles[PITCH] = cl_pitchdown.GetFloat();
 	}
-	if ( viewangles[PITCH] < -cl_pitchup.GetFloat() )
+	if (viewangles[PITCH] < -cl_pitchup.GetFloat())
 	{
 		viewangles[PITCH] = -cl_pitchup.GetFloat();
 	}
 
 #ifndef PORTAL	// Don't constrain Roll in Portal because the player can be upside down! -Jeep
-	if ( viewangles[ROLL] > 50 )
+	if (viewangles[ROLL] > 50)
 	{
 		viewangles[ROLL] = 50;
 	}
-	if ( viewangles[ROLL] < -50 )
+	if (viewangles[ROLL] < -50)
 	{
 		viewangles[ROLL] = -50;
 	}
@@ -858,32 +869,32 @@ AdjustAngles
 Moves the local angle positions
 ================
 */
-void CInput::AdjustAngles ( float frametime )
+void CInput::AdjustAngles(float frametime)
 {
 	float	speed;
 	QAngle viewangles;
-	
+
 	// Determine control scaling factor ( multiplies time )
-	speed = DetermineKeySpeed( frametime );
-	if ( speed <= 0.0f )
+	speed = DetermineKeySpeed(frametime);
+	if (speed <= 0.0f)
 	{
 		return;
 	}
 
 	// Retrieve latest view direction from engine
-	engine->GetViewAngles( viewangles );
+	engine->GetViewAngles(viewangles);
 
 	// Adjust YAW
-	AdjustYaw( speed, viewangles );
+	AdjustYaw(speed, viewangles);
 
 	// Adjust PITCH if keyboard looking
-	AdjustPitch( speed, viewangles );
-	
+	AdjustPitch(speed, viewangles);
+
 	// Make sure values are legitimate
-	ClampAngles( viewangles );
+	ClampAngles(viewangles);
 
 	// Store new view angles into engine view direction
-	engine->SetViewAngles( viewangles );
+	engine->SetViewAngles(viewangles);
 }
 
 /*
@@ -892,26 +903,26 @@ ComputeSideMove
 
 ==============================
 */
-void CInput::ComputeSideMove( CUserCmd *cmd )
+void CInput::ComputeSideMove(CUserCmd* cmd)
 {
 	// thirdperson platformer movement
-	if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
+	if (CAM_IsThirdPerson() && thirdperson_platformer.GetInt())
 	{
 		// no sideways movement in this mode
 		return;
 	}
 
 	// thirdperson screenspace movement
-	if ( CAM_IsThirdPerson() && thirdperson_screenspace.GetInt() )
+	if (CAM_IsThirdPerson() && thirdperson_screenspace.GetInt())
 	{
 		float ideal_yaw = cam_idealyaw.GetFloat();
 		float ideal_sin = sin(DEG2RAD(ideal_yaw));
 		float ideal_cos = cos(DEG2RAD(ideal_yaw));
-		
-		float movement = ideal_cos*KeyState(&in_moveright)
-			+  ideal_sin*KeyState(&in_back)
-			+ -ideal_cos*KeyState(&in_moveleft)
-			+ -ideal_sin*KeyState(&in_forward);
+
+		float movement = ideal_cos * KeyState(&in_moveright)
+			+ ideal_sin * KeyState(&in_back)
+			+ -ideal_cos * KeyState(&in_moveleft)
+			+ -ideal_sin * KeyState(&in_forward);
 
 		cmd->sidemove += cl_sidespeed.GetFloat() * movement;
 
@@ -919,15 +930,15 @@ void CInput::ComputeSideMove( CUserCmd *cmd )
 	}
 
 	// If strafing, check left and right keys and act like moveleft and moveright keys
-	if ( in_strafe.state & 1 )
+	if (in_strafe.state & 1)
 	{
-		cmd->sidemove += cl_sidespeed.GetFloat() * KeyState (&in_right);
-		cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState (&in_left);
+		cmd->sidemove += cl_sidespeed.GetFloat() * KeyState(&in_right);
+		cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState(&in_left);
 	}
 
 	// Otherwise, check strafe keys
-	cmd->sidemove += cl_sidespeed.GetFloat() * KeyState (&in_moveright);
-	cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState (&in_moveleft);
+	cmd->sidemove += cl_sidespeed.GetFloat() * KeyState(&in_moveright);
+	cmd->sidemove -= cl_sidespeed.GetFloat() * KeyState(&in_moveleft);
 }
 
 /*
@@ -936,10 +947,10 @@ ComputeUpwardMove
 
 ==============================
 */
-void CInput::ComputeUpwardMove( CUserCmd *cmd )
+void CInput::ComputeUpwardMove(CUserCmd* cmd)
 {
-	cmd->upmove += cl_upspeed.GetFloat() * KeyState (&in_up);
-	cmd->upmove -= cl_upspeed.GetFloat() * KeyState (&in_down);
+	cmd->upmove += cl_upspeed.GetFloat() * KeyState(&in_up);
+	cmd->upmove -= cl_upspeed.GetFloat() * KeyState(&in_down);
 }
 
 /*
@@ -948,10 +959,10 @@ ComputeForwardMove
 
 ==============================
 */
-void CInput::ComputeForwardMove( CUserCmd *cmd )
+void CInput::ComputeForwardMove(CUserCmd* cmd)
 {
 	// thirdperson platformer movement
-	if ( CAM_IsThirdPerson() && thirdperson_platformer.GetInt() )
+	if (CAM_IsThirdPerson() && thirdperson_platformer.GetInt())
 	{
 		// movement is always forward in this mode
 		float movement = KeyState(&in_forward)
@@ -965,27 +976,27 @@ void CInput::ComputeForwardMove( CUserCmd *cmd )
 	}
 
 	// thirdperson screenspace movement
-	if ( CAM_IsThirdPerson() && thirdperson_screenspace.GetInt() )
+	if (CAM_IsThirdPerson() && thirdperson_screenspace.GetInt())
 	{
 		float ideal_yaw = cam_idealyaw.GetFloat();
 		float ideal_sin = sin(DEG2RAD(ideal_yaw));
 		float ideal_cos = cos(DEG2RAD(ideal_yaw));
-		
-		float movement = ideal_cos*KeyState(&in_forward)
-			+  ideal_sin*KeyState(&in_moveright)
-			+ -ideal_cos*KeyState(&in_back)
-			+ -ideal_sin*KeyState(&in_moveleft);
+
+		float movement = ideal_cos * KeyState(&in_forward)
+			+ ideal_sin * KeyState(&in_moveright)
+			+ -ideal_cos * KeyState(&in_back)
+			+ -ideal_sin * KeyState(&in_moveleft);
 
 		cmd->forwardmove += cl_forwardspeed.GetFloat() * movement;
 
 		return;
 	}
 
-	if ( !(in_klook.state & 1 ) )
-	{	
-		cmd->forwardmove += cl_forwardspeed.GetFloat() * KeyState (&in_forward);
-		cmd->forwardmove -= cl_backspeed.GetFloat() * KeyState (&in_back);
-	}	
+	if (!(in_klook.state & 1))
+	{
+		cmd->forwardmove += cl_forwardspeed.GetFloat() * KeyState(&in_forward);
+		cmd->forwardmove -= cl_backspeed.GetFloat() * KeyState(&in_back);
+	}
 }
 
 /*
@@ -994,7 +1005,7 @@ ScaleMovements
 
 ==============================
 */
-void CInput::ScaleMovements( CUserCmd *cmd )
+void CInput::ScaleMovements(CUserCmd* cmd)
 {
 	// float spd;
 
@@ -1014,7 +1025,7 @@ void CInput::ScaleMovements( CUserCmd *cmd )
 	{
 		float fratio = spd / fmov;
 
-		if ( !IsNoClipping() ) 
+		if ( !IsNoClipping() )
 		{
 			cmd->forwardmove	*= fratio;
 			cmd->sidemove		*= fratio;
@@ -1030,35 +1041,24 @@ void CInput::ScaleMovements( CUserCmd *cmd )
 ControllerMove
 ===========
 */
-void CInput::ControllerMove( float frametime, CUserCmd *cmd )
+void CInput::ControllerMove(float frametime, CUserCmd* cmd)
 {
-	if ( IsPC() )
+	if (IsPC())
 	{
-		if ( !m_fCameraInterceptingMouse && m_fMouseActive )
+		if (!m_fCameraInterceptingMouse && m_fMouseActive)
 		{
-			if ( RVB_IsHeliMouseActive() )
-			{
-				int rx = 0, ry = 0;
-				inputsystem->GetRawMouseAccumulators( rx, ry );
-				float mx = 0.0f, my = 0.0f;
-				GetAccumulatedMouseDeltasAndResetAccumulators( &mx, &my );
-				if ( rx || ry ) { mx = (float)rx; my = (float)ry; }
-				ResetMouse();
-				RVB_FilterHeliMouseInput( mx, my );
-			}
-			else
-			{
-				MouseMove( cmd );
-			}
+			MouseMove(cmd);
 		}
 	}
 
-	JoyStickMove( frametime, cmd);
+	JoyStickMove(frametime, cmd);
+
+	JoyStickMove(frametime, cmd);
 
 	// NVNT if we have a haptic device..
-	if(haptics && haptics->HasDevice())
+	if (haptics && haptics->HasDevice())
 	{
-		if(engine->IsPaused() || engine->IsLevelMainMenuBackground() || vgui::surface()->IsCursorVisible() || !engine->IsInGame())
+		if (engine->IsPaused() || engine->IsLevelMainMenuBackground() || vgui::surface()->IsCursorVisible() || !engine->IsInGame())
 		{
 			// NVNT send a menu process to the haptics system.
 			haptics->MenuProcess();
@@ -1066,8 +1066,8 @@ void CInput::ControllerMove( float frametime, CUserCmd *cmd )
 		}
 #ifdef CSTRIKE_DLL
 		// NVNT cstrike fov grabing.
-		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
-		if(player){
+		C_BasePlayer* player = C_BasePlayer::GetLocalPlayer();
+		if (player) {
 			haptics->UpdatePlayerFOV(player->GetFOV());
 		}
 #endif
@@ -1088,7 +1088,7 @@ void CInput::ControllerMove( float frametime, CUserCmd *cmd )
 // Purpose: 
 // Input  : *weapon - 
 //-----------------------------------------------------------------------------
-void CInput::MakeWeaponSelection( C_BaseCombatWeapon *weapon )
+void CInput::MakeWeaponSelection(C_BaseCombatWeapon* weapon)
 {
 	m_hSelectedWeapon = weapon;
 }
@@ -1103,119 +1103,127 @@ if active == 1 then we are 1) not playing back demos ( where our commands are ig
 ================
 */
 
-void CInput::ExtraMouseSample( float frametime, bool active )
+void CInput::ExtraMouseSample(float frametime, bool active)
 {
 	CUserCmd dummy;
-	CUserCmd *cmd = &dummy;
+	CUserCmd* cmd = &dummy;
 
 	cmd->Reset();
 
 
 	QAngle viewangles;
-	engine->GetViewAngles( viewangles );
+	engine->GetViewAngles(viewangles);
 	QAngle originalViewangles = viewangles;
 	// invnetory
-	if ( active && !EZ2Inv_IsOpen() )
-	// if ( active )
-	// end of inventory
+	if (active && !EZ2Inv_IsOpen())
+		// if ( active )
+		// end of inventory
 	{
 		// Determine view angles
-		AdjustAngles ( frametime );
+		AdjustAngles(frametime);
 
 		// Determine sideways movement
-		ComputeSideMove( cmd );
+		ComputeSideMove(cmd);
 
 		// Determine vertical movement
-		ComputeUpwardMove( cmd );
+		ComputeUpwardMove(cmd);
 
 		// Determine forward movement
-		ComputeForwardMove( cmd );
+		ComputeForwardMove(cmd);
 
 		// Scale based on holding speed key or having too fast of a velocity based on client maximum
 		//  speed.
-		ScaleMovements( cmd );
+		ScaleMovements(cmd);
 
 		// Allow mice and other controllers to add their inputs
-		ControllerMove( frametime, cmd );
+		ControllerMove(frametime, cmd);
 #ifdef SIXENSE
-		g_pSixenseInput->SixenseFrame( frametime, cmd ); 
+		g_pSixenseInput->SixenseFrame(frametime, cmd);
 
-		if( g_pSixenseInput->IsEnabled() )
+		if (g_pSixenseInput->IsEnabled())
 		{
-			g_pSixenseInput->SetView( frametime, cmd );
+			g_pSixenseInput->SetView(frametime, cmd);
 		}
 #endif
 	}
 
-	// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
-	engine->GetViewAngles( viewangles );
-
 	// Set button and flag bits, don't blow away state
 #ifdef SIXENSE
-	if( g_pSixenseInput->IsEnabled() )
+	if (g_pSixenseInput->IsEnabled())
 	{
 		// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
-		cmd->buttons |= GetButtonBits( 0 );
+		cmd->buttons |= GetButtonBits(0);
 	}
 	else
 	{
-		cmd->buttons = GetButtonBits( 0 );
+		cmd->buttons = GetButtonBits(0);
 	}
 #else
-	cmd->buttons = GetButtonBits( 0 );
+	cmd->buttons = GetButtonBits(0);
 #endif
 
-	// Use new view angles if alive, otherwise user last angles we stored off.
-	if ( g_iAlive )
+	// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
+	if (active && !EZ2Inv_IsOpen() && (cmd->buttons & IN_USE) && Physgun_IsHoldingObject(C_BasePlayer::GetLocalPlayer()))
 	{
-		VectorCopy( viewangles, cmd->viewangles );
-		VectorCopy( viewangles, m_angPreviousViewAngles );
+		engine->SetViewAngles(originalViewangles);
+		viewangles = originalViewangles;
 	}
 	else
 	{
-		VectorCopy( m_angPreviousViewAngles, cmd->viewangles );
+		engine->GetViewAngles(viewangles);
+	}
+
+	// Use new view angles if alive, otherwise user last angles we stored off.
+	if (g_iAlive)
+	{
+		VectorCopy(viewangles, cmd->viewangles);
+		VectorCopy(viewangles, m_angPreviousViewAngles);
+	}
+	else
+	{
+		VectorCopy(m_angPreviousViewAngles, cmd->viewangles);
 	}
 
 	// Let the move manager override anything it wants to.
-	if ( g_pClientMode->CreateMove( frametime, cmd ) )
+	if (g_pClientMode->CreateMove(frametime, cmd))
 	{
 		// Get current view angles after the client mode tweaks with it
-		engine->SetViewAngles( cmd->viewangles );
-		prediction->SetLocalViewAngles( cmd->viewangles );
+		engine->SetViewAngles(cmd->viewangles);
+		prediction->SetLocalViewAngles(cmd->viewangles);
 	}
 
 	// Let the headtracker override the view at the very end of the process so
 	// that vehicles and other stuff in g_pClientMode->CreateMove can override 
 	// first
-	if ( active && UseVR() )
+	if (active && UseVR())
 	{
-		C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-		if( pPlayer && !pPlayer->GetVehicle() )
+		C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
+		if (pPlayer && !pPlayer->GetVehicle())
 		{
 			QAngle curViewangles, newViewangles;
 			Vector curMotion, newMotion;
-			engine->GetViewAngles( curViewangles );
-			curMotion.Init ( 
+			engine->GetViewAngles(curViewangles);
+			curMotion.Init(
 				cmd->forwardmove,
 				cmd->sidemove,
-				cmd->upmove );
-			g_ClientVirtualReality.OverridePlayerMotion ( frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion );
-			engine->SetViewAngles( newViewangles );
+				cmd->upmove);
+			g_ClientVirtualReality.OverridePlayerMotion(frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion);
+			engine->SetViewAngles(newViewangles);
 			cmd->forwardmove = newMotion[0];
 			cmd->sidemove = newMotion[1];
 			cmd->upmove = newMotion[2];
 
 			cmd->viewangles = newViewangles;
-			prediction->SetLocalViewAngles( cmd->viewangles );
+			prediction->SetLocalViewAngles(cmd->viewangles);
 		}
 	}
 
 }
 
-void CInput::CreateMove ( int sequence_number, float input_sample_frametime, bool active )
-{	
-	CUserCmd *cmd = &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP ];
-	CVerifiedUserCmd *pVerified = &m_pVerifiedCommands[ sequence_number % MULTIPLAYER_BACKUP ];
+void CInput::CreateMove(int sequence_number, float input_sample_frametime, bool active)
+{
+	CUserCmd* cmd = &m_pCommands[sequence_number % MULTIPLAYER_BACKUP];
+	CVerifiedUserCmd* pVerified = &m_pVerifiedCommands[sequence_number % MULTIPLAYER_BACKUP];
 
 	cmd->Reset();
 
@@ -1223,11 +1231,11 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	cmd->tick_count = gpGlobals->tickcount;
 
 	QAngle viewangles;
-	engine->GetViewAngles( viewangles );
+	engine->GetViewAngles(viewangles);
 	QAngle originalViewangles = viewangles;
 
 #ifdef STEAM_INPUT
-	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
 	if (pPlayer)
 	{
 		if (!engine->IsPaused() && !engine->IsLevelMainMenuBackground())
@@ -1242,7 +1250,7 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 				iActionSet = AS_GameControls;
 			}
 
-			g_pSteamInput->RunFrame( iActionSet );
+			g_pSteamInput->RunFrame(iActionSet);
 		}
 	}
 #endif
@@ -1339,7 +1347,7 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 		// Allow mice and other controllers to add their inputs
 		ControllerMove( input_sample_frametime, cmd );
 #ifdef SIXENSE
-		g_pSixenseInput->SixenseFrame( input_sample_frametime, cmd ); 
+		g_pSixenseInput->SixenseFrame( input_sample_frametime, cmd );
 
 		if( g_pSixenseInput->IsEnabled() )
 		{
@@ -1360,16 +1368,26 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	*/
 	// end of inventory
 	// Retreive view angles from engine ( could have been set in IN_AdjustAngles above )
-	engine->GetViewAngles( viewangles );
+	// Lock camera view angles while holding IN_USE to rotate a physgun-grabbed object,
+	// while preserving cmd->mousedx / cmd->mousedy generated by ControllerMove above.
+	if (active && !bInvMenu && (GetButtonBits(0) & IN_USE) && Physgun_IsHoldingObject(C_BasePlayer::GetLocalPlayer()))
+	{
+		engine->SetViewAngles(originalViewangles);
+		viewangles = originalViewangles;
+	}
+	else
+	{
+		engine->GetViewAngles(viewangles);
+	}
 
 	// Latch and clear impulse
 	cmd->impulse = in_impulse;
 	in_impulse = 0;
 
 	// Latch and clear weapon selection
-	if ( m_hSelectedWeapon != NULL )
+	if (m_hSelectedWeapon != NULL)
 	{
-		C_BaseCombatWeapon *weapon = m_hSelectedWeapon;
+		C_BaseCombatWeapon* weapon = m_hSelectedWeapon;
 
 		cmd->weaponselect = weapon->entindex();
 		cmd->weaponsubtype = weapon->GetSubType();
@@ -1380,18 +1398,18 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 
 	// Set button and flag bits
 #ifdef SIXENSE
-	if( g_pSixenseInput->IsEnabled() )
+	if (g_pSixenseInput->IsEnabled())
 	{
 		// Some buttons were set in SixenseUpdateKeys, so or in any real keypresses
-		cmd->buttons |= GetButtonBits( 1 );
+		cmd->buttons |= GetButtonBits(1);
 	}
 	else
 	{
-		cmd->buttons = GetButtonBits( 1 );
+		cmd->buttons = GetButtonBits(1);
 	}
 #else
 	// Set button and flag bits
-	cmd->buttons = GetButtonBits( 1 );
+	cmd->buttons = GetButtonBits(1);
 #endif
 	// inventory
 		// Inventory menu: clicks drive the menu and never reach the weapon
@@ -1417,64 +1435,64 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 
 	// Using joystick?
 #ifdef SIXENSE
-	if ( in_joystick.GetInt() || g_pSixenseInput->IsEnabled() )
+	if (in_joystick.GetInt() || g_pSixenseInput->IsEnabled())
 #else
-	if ( in_joystick.GetInt() )
+	if (in_joystick.GetInt())
 #endif
 	{
-		if ( cmd->forwardmove > 0 )
+		if (cmd->forwardmove > 0)
 		{
 			cmd->buttons |= IN_FORWARD;
 		}
-		else if ( cmd->forwardmove < 0 )
+		else if (cmd->forwardmove < 0)
 		{
 			cmd->buttons |= IN_BACK;
 		}
 	}
 
 	// Use new view angles if alive, otherwise user last angles we stored off.
-	if ( g_iAlive )
+	if (g_iAlive)
 	{
-		VectorCopy( viewangles, cmd->viewangles );
-		VectorCopy( viewangles, m_angPreviousViewAngles );
+		VectorCopy(viewangles, cmd->viewangles);
+		VectorCopy(viewangles, m_angPreviousViewAngles);
 	}
 	else
 	{
-		VectorCopy( m_angPreviousViewAngles, cmd->viewangles );
+		VectorCopy(m_angPreviousViewAngles, cmd->viewangles);
 	}
 
 	// Let the move manager override anything it wants to.
 #ifdef VGUI_SCREEN_FIX
 	cmd->buttons |= IN_VALIDVGUIINPUT;
 #endif
-	if ( g_pClientMode->CreateMove( input_sample_frametime, cmd ) )
+	if (g_pClientMode->CreateMove(input_sample_frametime, cmd))
 	{
 		// Get current view angles after the client mode tweaks with it
 #ifdef SIXENSE
 		// Only set the engine angles if sixense is not enabled. It is done in SixenseInput::SetView otherwise.
-		if( !g_pSixenseInput->IsEnabled() )
+		if (!g_pSixenseInput->IsEnabled())
 		{
-			engine->SetViewAngles( cmd->viewangles );
+			engine->SetViewAngles(cmd->viewangles);
 		}
 #else
-		engine->SetViewAngles( cmd->viewangles );
+		engine->SetViewAngles(cmd->viewangles);
 
 #endif
 
-		if ( UseVR() )
+		if (UseVR())
 		{
-			C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
-			if( pPlayer && !pPlayer->GetVehicle() )
+			C_BasePlayer* pPlayer = C_BasePlayer::GetLocalPlayer();
+			if (pPlayer && !pPlayer->GetVehicle())
 			{
 				QAngle curViewangles, newViewangles;
 				Vector curMotion, newMotion;
-				engine->GetViewAngles( curViewangles );
-				curMotion.Init ( 
+				engine->GetViewAngles(curViewangles);
+				curMotion.Init(
 					cmd->forwardmove,
 					cmd->sidemove,
-					cmd->upmove );
-				g_ClientVirtualReality.OverridePlayerMotion ( input_sample_frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion );
-				engine->SetViewAngles( newViewangles );
+					cmd->upmove);
+				g_ClientVirtualReality.OverridePlayerMotion(input_sample_frametime, originalViewangles, curViewangles, curMotion, &newViewangles, &newMotion);
+				engine->SetViewAngles(newViewangles);
 				cmd->forwardmove = newMotion[0];
 				cmd->sidemove = newMotion[1];
 				cmd->upmove = newMotion[2];
@@ -1483,19 +1501,19 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 			else
 			{
 				Vector vPos;
-				g_ClientVirtualReality.GetTorsoRelativeAim( &vPos, &cmd->viewangles );
-				engine->SetViewAngles( cmd->viewangles );
+				g_ClientVirtualReality.GetTorsoRelativeAim(&vPos, &cmd->viewangles);
+				engine->SetViewAngles(cmd->viewangles);
 			}
 		}
 	}
 
 	m_flLastForwardMove = cmd->forwardmove;
 
-	cmd->random_seed = MD5_PseudoRandom( sequence_number ) & 0x7fffffff;
+	cmd->random_seed = MD5_PseudoRandom(sequence_number) & 0x7fffffff;
 
-	HLTVCamera()->CreateMove( cmd );
+	HLTVCamera()->CreateMove(cmd);
 #if defined( REPLAY_ENABLED )
-	ReplayCamera()->CreateMove( cmd );
+	ReplayCamera()->CreateMove(cmd);
 #endif
 
 #if defined( HL2_CLIENT_DLL )
@@ -1503,7 +1521,7 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 	int i;
 	for (i = 0; i < m_EntityGroundContact.Count(); i++)
 	{
-		cmd->entitygroundcontact.AddToTail( m_EntityGroundContact[i] );
+		cmd->entitygroundcontact.AddToTail(m_EntityGroundContact[i]);
 	}
 	m_EntityGroundContact.RemoveAll();
 #endif
@@ -1518,12 +1536,12 @@ void CInput::CreateMove ( int sequence_number, float input_sample_frametime, boo
 //			buffersize - 
 //			slot - 
 //-----------------------------------------------------------------------------
-void CInput::EncodeUserCmdToBuffer( bf_write& buf, int sequence_number )
+void CInput::EncodeUserCmdToBuffer(bf_write& buf, int sequence_number)
 {
 	CUserCmd nullcmd;
-	CUserCmd *cmd = GetUserCmd( sequence_number);
+	CUserCmd* cmd = GetUserCmd(sequence_number);
 
-	WriteUsercmd( &buf, cmd, &nullcmd );
+	WriteUsercmd(&buf, cmd, &nullcmd);
 }
 
 //-----------------------------------------------------------------------------
@@ -1532,21 +1550,21 @@ void CInput::EncodeUserCmdToBuffer( bf_write& buf, int sequence_number )
 //			buffersize - 
 //			slot - 
 //-----------------------------------------------------------------------------
-void CInput::DecodeUserCmdFromBuffer( bf_read& buf, int sequence_number )
+void CInput::DecodeUserCmdFromBuffer(bf_read& buf, int sequence_number)
 {
 	CUserCmd nullcmd;
-	CUserCmd *cmd = &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP];
+	CUserCmd* cmd = &m_pCommands[sequence_number % MULTIPLAYER_BACKUP];
 
-	ReadUsercmd( &buf, cmd, &nullcmd );
+	ReadUsercmd(&buf, cmd, &nullcmd);
 }
 
-void CInput::ValidateUserCmd( CUserCmd *usercmd, int sequence_number )
+void CInput::ValidateUserCmd(CUserCmd* usercmd, int sequence_number)
 {
 	// Validate that the usercmd hasn't been changed
 	CRC32_t crc = usercmd->GetChecksum();
-	if ( crc != m_pVerifiedCommands[ sequence_number % MULTIPLAYER_BACKUP ].m_crc )
+	if (crc != m_pVerifiedCommands[sequence_number % MULTIPLAYER_BACKUP].m_crc)
 	{
-		*usercmd = m_pVerifiedCommands[ sequence_number % MULTIPLAYER_BACKUP ].m_cmd;
+		*usercmd = m_pVerifiedCommands[sequence_number % MULTIPLAYER_BACKUP].m_cmd;
 	}
 }
 
@@ -1556,56 +1574,56 @@ void CInput::ValidateUserCmd( CUserCmd *usercmd, int sequence_number )
 //			from - 
 //			to - 
 //-----------------------------------------------------------------------------
-bool CInput::WriteUsercmdDeltaToBuffer( bf_write *buf, int from, int to, bool isnewcommand )
+bool CInput::WriteUsercmdDeltaToBuffer(bf_write* buf, int from, int to, bool isnewcommand)
 {
-	Assert( m_pCommands );
+	Assert(m_pCommands);
 
 	CUserCmd nullcmd;
 
-	CUserCmd *f, *t;
+	CUserCmd* f, * t;
 
 	int startbit = buf->GetNumBitsWritten();
 
-	if ( from == -1 )
+	if (from == -1)
 	{
 		f = &nullcmd;
 	}
 	else
 	{
-		f = GetUserCmd( from );
+		f = GetUserCmd(from);
 
-		if ( !f )
+		if (!f)
 		{
 			// DevMsg( "WARNING! User command delta too old (from %i, to %i)\n", from, to );
 			f = &nullcmd;
 		}
 		else
 		{
-			ValidateUserCmd( f, from );
+			ValidateUserCmd(f, from);
 		}
 	}
 
-	t = GetUserCmd( to );
+	t = GetUserCmd(to);
 
-	if ( !t )
+	if (!t)
 	{
 		// DevMsg( "WARNING! User command too old (from %i, to %i)\n", from, to );
 		t = &nullcmd;
 	}
 	else
 	{
-		ValidateUserCmd( t, to );
+		ValidateUserCmd(t, to);
 	}
 
 	// Write it into the buffer
-	WriteUsercmd( buf, t, f );
+	WriteUsercmd(buf, t, f);
 
-	if ( buf->IsOverflowed() )
+	if (buf->IsOverflowed())
 	{
 		int endbit = buf->GetNumBitsWritten();
 
-		Msg( "WARNING! User command buffer overflow(%i %i), last cmd was %i bits long\n",
-			from, to,  endbit - startbit );
+		Msg("WARNING! User command buffer overflow(%i %i), last cmd was %i bits long\n",
+			from, to, endbit - startbit);
 
 		return false;
 	}
@@ -1618,13 +1636,13 @@ bool CInput::WriteUsercmdDeltaToBuffer( bf_write *buf, int from, int to, bool is
 // Input  : slot - 
 // Output : CUserCmd
 //-----------------------------------------------------------------------------
-CUserCmd *CInput::GetUserCmd( int sequence_number )
+CUserCmd* CInput::GetUserCmd(int sequence_number)
 {
-	Assert( m_pCommands );
+	Assert(m_pCommands);
 
-	CUserCmd *usercmd = &m_pCommands[ sequence_number % MULTIPLAYER_BACKUP ];
+	CUserCmd* usercmd = &m_pCommands[sequence_number % MULTIPLAYER_BACKUP];
 
-	if ( usercmd->command_number != sequence_number )
+	if (usercmd->command_number != sequence_number)
 	{
 		return NULL;	// usercmd was overwritten by newer command
 	}
@@ -1641,16 +1659,16 @@ CUserCmd *CInput::GetUserCmd( int sequence_number )
 //			reset - 
 // Output : static void
 //-----------------------------------------------------------------------------
-static void CalcButtonBits( int& bits, int in_button, int in_ignore, kbutton_t *button, bool reset )
+static void CalcButtonBits(int& bits, int in_button, int in_ignore, kbutton_t* button, bool reset)
 {
 	// Down or still down?
-	if ( button->state & 3 )
+	if (button->state & 3)
 	{
 		bits |= in_button;
 	}
 
 	int clearmask = ~2;
-	if ( in_ignore & in_button )
+	if (in_ignore & in_button)
 	{
 		// This gets taken care of below in the GetButtonBits code
 		//bits &= ~in_button;
@@ -1658,7 +1676,7 @@ static void CalcButtonBits( int& bits, int in_button, int in_ignore, kbutton_t *
 		clearmask = ~3;
 	}
 
-	if ( reset )
+	if (reset)
 	{
 		button->state &= clearmask;
 	}
@@ -1672,33 +1690,33 @@ Returns appropriate button info for keyboard and mouse state
 Set bResetState to 1 to clear old state info
 ============
 */
-int CInput::GetButtonBits( int bResetState )
+int CInput::GetButtonBits(int bResetState)
 {
 	int bits = 0;
 
-	CalcButtonBits( bits, IN_SPEED, s_ClearInputState, &in_speed, bResetState );
-	CalcButtonBits( bits, IN_WALK, s_ClearInputState, &in_walk, bResetState );
-	CalcButtonBits( bits, IN_ATTACK, s_ClearInputState, &in_attack, bResetState );
-	CalcButtonBits( bits, IN_DUCK, s_ClearInputState, &in_duck, bResetState );
-	CalcButtonBits( bits, IN_JUMP, s_ClearInputState, &in_jump, bResetState );
-	CalcButtonBits( bits, IN_FORWARD, s_ClearInputState, &in_forward, bResetState );
-	CalcButtonBits( bits, IN_BACK, s_ClearInputState, &in_back, bResetState );
-	CalcButtonBits( bits, IN_USE, s_ClearInputState, &in_use, bResetState );
-	CalcButtonBits( bits, IN_LEFT, s_ClearInputState, &in_left, bResetState );
-	CalcButtonBits( bits, IN_RIGHT, s_ClearInputState, &in_right, bResetState );
-	CalcButtonBits( bits, IN_MOVELEFT, s_ClearInputState, &in_moveleft, bResetState );
-	CalcButtonBits( bits, IN_MOVERIGHT, s_ClearInputState, &in_moveright, bResetState );
-	CalcButtonBits( bits, IN_ATTACK2, s_ClearInputState, &in_attack2, bResetState );
-	CalcButtonBits( bits, IN_RELOAD, s_ClearInputState, &in_reload, bResetState );
-	CalcButtonBits( bits, IN_ALT1, s_ClearInputState, &in_alt1, bResetState );
-	CalcButtonBits( bits, IN_ALT2, s_ClearInputState, &in_alt2, bResetState );
-	CalcButtonBits( bits, IN_SCORE, s_ClearInputState, &in_score, bResetState );
-	CalcButtonBits( bits, IN_ZOOM, s_ClearInputState, &in_zoom, bResetState );
-	CalcButtonBits( bits, IN_GRENADE1, s_ClearInputState, &in_grenade1, bResetState );
-	CalcButtonBits( bits, IN_GRENADE2, s_ClearInputState, &in_grenade2, bResetState );
-	CalcButtonBits( bits, IN_ATTACK3, s_ClearInputState, &in_attack3, bResetState );
+	CalcButtonBits(bits, IN_SPEED, s_ClearInputState, &in_speed, bResetState);
+	CalcButtonBits(bits, IN_WALK, s_ClearInputState, &in_walk, bResetState);
+	CalcButtonBits(bits, IN_ATTACK, s_ClearInputState, &in_attack, bResetState);
+	CalcButtonBits(bits, IN_DUCK, s_ClearInputState, &in_duck, bResetState);
+	CalcButtonBits(bits, IN_JUMP, s_ClearInputState, &in_jump, bResetState);
+	CalcButtonBits(bits, IN_FORWARD, s_ClearInputState, &in_forward, bResetState);
+	CalcButtonBits(bits, IN_BACK, s_ClearInputState, &in_back, bResetState);
+	CalcButtonBits(bits, IN_USE, s_ClearInputState, &in_use, bResetState);
+	CalcButtonBits(bits, IN_LEFT, s_ClearInputState, &in_left, bResetState);
+	CalcButtonBits(bits, IN_RIGHT, s_ClearInputState, &in_right, bResetState);
+	CalcButtonBits(bits, IN_MOVELEFT, s_ClearInputState, &in_moveleft, bResetState);
+	CalcButtonBits(bits, IN_MOVERIGHT, s_ClearInputState, &in_moveright, bResetState);
+	CalcButtonBits(bits, IN_ATTACK2, s_ClearInputState, &in_attack2, bResetState);
+	CalcButtonBits(bits, IN_RELOAD, s_ClearInputState, &in_reload, bResetState);
+	CalcButtonBits(bits, IN_ALT1, s_ClearInputState, &in_alt1, bResetState);
+	CalcButtonBits(bits, IN_ALT2, s_ClearInputState, &in_alt2, bResetState);
+	CalcButtonBits(bits, IN_SCORE, s_ClearInputState, &in_score, bResetState);
+	CalcButtonBits(bits, IN_ZOOM, s_ClearInputState, &in_zoom, bResetState);
+	CalcButtonBits(bits, IN_GRENADE1, s_ClearInputState, &in_grenade1, bResetState);
+	CalcButtonBits(bits, IN_GRENADE2, s_ClearInputState, &in_grenade2, bResetState);
+	CalcButtonBits(bits, IN_ATTACK3, s_ClearInputState, &in_attack3, bResetState);
 
-	if ( KeyState(&in_ducktoggle) )
+	if (KeyState(&in_ducktoggle))
 	{
 		bits |= IN_DUCK;
 	}
@@ -1709,20 +1727,29 @@ int CInput::GetButtonBits( int bResetState )
 		bits |= IN_CANCEL;
 	}
 
-	if ( gHUD.m_iKeyBits & IN_WEAPON1 )
+	if (gHUD.m_iKeyBits & IN_WEAPON1)
 	{
 		bits |= IN_WEAPON1;
 	}
 
-	if ( gHUD.m_iKeyBits & IN_WEAPON2 )
+	if (gHUD.m_iKeyBits & IN_WEAPON2)
 	{
 		bits |= IN_WEAPON2;
+	}
+
+	if (s_PhysgunWheelBits)
+	{
+		bits |= s_PhysgunWheelBits;
+		if (bResetState)
+		{
+			s_PhysgunWheelBits = 0;
+		}
 	}
 
 	// Clear out any residual
 	bits &= ~s_ClearInputState;
 
-	if ( bResetState )
+	if (bResetState)
 	{
 		s_ClearInputState = 0;
 	}
@@ -1734,7 +1761,7 @@ int CInput::GetButtonBits( int bResetState )
 //-----------------------------------------------------------------------------
 // Causes an input to have to be re-pressed to become active
 //-----------------------------------------------------------------------------
-void CInput::ClearInputButton( int bits )
+void CInput::ClearInputButton(int bits)
 {
 	s_ClearInputState |= bits;
 }
@@ -1746,7 +1773,7 @@ GetLookSpring
 
 ==============================
 */
-float CInput::GetLookSpring( void )
+float CInput::GetLookSpring(void)
 {
 	return lookspring.GetInt();
 }
@@ -1755,7 +1782,7 @@ float CInput::GetLookSpring( void )
 // Purpose: 
 // Output : float
 //-----------------------------------------------------------------------------
-float CInput::GetLastForwardMove( void )
+float CInput::GetLastForwardMove(void)
 {
 	return m_flLastForwardMove;
 }
@@ -1767,7 +1794,7 @@ float CInput::GetLastForwardMove( void )
 // Output :
 //-----------------------------------------------------------------------------
 
-void CInput::AddIKGroundContactInfo( int entindex, float minheight, float maxheight )
+void CInput::AddIKGroundContactInfo(int entindex, float minheight, float maxheight)
 {
 	CEntityGroundContact data;
 	data.entindex = entindex;
@@ -1782,25 +1809,25 @@ void CInput::AddIKGroundContactInfo( int entindex, float minheight, float maxhei
 		return;
 	}
 
-	m_EntityGroundContact.AddToTail( data );
+	m_EntityGroundContact.AddToTail(data);
 }
 #endif
 
 
 static ConCommand startcommandermousemove("+commandermousemove", IN_CommanderMouseMoveDown);
 static ConCommand endcommandermousemove("-commandermousemove", IN_CommanderMouseMoveUp);
-static ConCommand startmoveup("+moveup",IN_UpDown);
-static ConCommand endmoveup("-moveup",IN_UpUp);
-static ConCommand startmovedown("+movedown",IN_DownDown);
-static ConCommand endmovedown("-movedown",IN_DownUp);
-static ConCommand startleft("+left",IN_LeftDown);
-static ConCommand endleft("-left",IN_LeftUp);
-static ConCommand startright("+right",IN_RightDown);
-static ConCommand endright("-right",IN_RightUp);
-static ConCommand startforward("+forward",IN_ForwardDown);
-static ConCommand endforward("-forward",IN_ForwardUp);
-static ConCommand startback("+back",IN_BackDown);
-static ConCommand endback("-back",IN_BackUp);
+static ConCommand startmoveup("+moveup", IN_UpDown);
+static ConCommand endmoveup("-moveup", IN_UpUp);
+static ConCommand startmovedown("+movedown", IN_DownDown);
+static ConCommand endmovedown("-movedown", IN_DownUp);
+static ConCommand startleft("+left", IN_LeftDown);
+static ConCommand endleft("-left", IN_LeftUp);
+static ConCommand startright("+right", IN_RightDown);
+static ConCommand endright("-right", IN_RightUp);
+static ConCommand startforward("+forward", IN_ForwardDown);
+static ConCommand endforward("-forward", IN_ForwardUp);
+static ConCommand startback("+back", IN_BackDown);
+static ConCommand endback("-back", IN_BackUp);
 static ConCommand startlookup("+lookup", IN_LookupDown);
 static ConCommand endlookup("-lookup", IN_LookupUp);
 static ConCommand startlookdown("+lookdown", IN_LookdownDown);
@@ -1842,21 +1869,21 @@ static ConCommand startshowscores("+showscores", IN_ScoreDown);
 static ConCommand endshowscores("-showscores", IN_ScoreUp);
 static ConCommand startgraph("+graph", IN_GraphDown);
 static ConCommand endgraph("-graph", IN_GraphUp);
-static ConCommand startbreak("+break",IN_BreakDown);
-static ConCommand endbreak("-break",IN_BreakUp);
+static ConCommand startbreak("+break", IN_BreakDown);
+static ConCommand endbreak("-break", IN_BreakUp);
 static ConCommand force_centerview("force_centerview", IN_CenterView_f);
 static ConCommand joyadvancedupdate("joyadvancedupdate", IN_Joystick_Advanced_f, "", FCVAR_CLIENTCMD_CAN_EXECUTE);
 static ConCommand startzoom("+zoom", IN_ZoomDown);
 static ConCommand endzoom("-zoom", IN_ZoomUp);
-static ConCommand endgrenade1( "-grenade1", IN_Grenade1Up );
-static ConCommand startgrenade1( "+grenade1", IN_Grenade1Down );
-static ConCommand endgrenade2( "-grenade2", IN_Grenade2Up );
-static ConCommand startgrenade2( "+grenade2", IN_Grenade2Down );
+static ConCommand endgrenade1("-grenade1", IN_Grenade1Up);
+static ConCommand startgrenade1("+grenade1", IN_Grenade1Down);
+static ConCommand endgrenade2("-grenade2", IN_Grenade2Up);
+static ConCommand startgrenade2("+grenade2", IN_Grenade2Down);
 static ConCommand startattack3("+attack3", IN_Attack3Down);
 static ConCommand endattack3("-attack3", IN_Attack3Up);
 
 #ifdef TF_CLIENT_DLL
-static ConCommand toggle_duck( "toggle_duck", IN_DuckToggle );
+static ConCommand toggle_duck("toggle_duck", IN_DuckToggle);
 #endif
 
 // Xbox 360 stub commands
@@ -1876,35 +1903,35 @@ static ConCommand endresetcamera("-resetcamera", IN_ResetCameraUp);
 Init_All
 ============
 */
-void CInput::Init_All (void)
+void CInput::Init_All(void)
 {
-	Assert( !m_pCommands );
-	m_pCommands = new CUserCmd[ MULTIPLAYER_BACKUP ];
-	m_pVerifiedCommands = new CVerifiedUserCmd[ MULTIPLAYER_BACKUP ];
+	Assert(!m_pCommands);
+	m_pCommands = new CUserCmd[MULTIPLAYER_BACKUP];
+	m_pVerifiedCommands = new CVerifiedUserCmd[MULTIPLAYER_BACKUP];
 
-	m_fMouseInitialized	= false;
-	m_fRestoreSPI		= false;
-	m_fMouseActive		= false;
-	Q_memset( m_rgOrigMouseParms, 0, sizeof( m_rgOrigMouseParms ) );
-	Q_memset( m_rgNewMouseParms, 0, sizeof( m_rgNewMouseParms ) );
-	Q_memset( m_rgCheckMouseParam, 0, sizeof( m_rgCheckMouseParam ) );
+	m_fMouseInitialized = false;
+	m_fRestoreSPI = false;
+	m_fMouseActive = false;
+	Q_memset(m_rgOrigMouseParms, 0, sizeof(m_rgOrigMouseParms));
+	Q_memset(m_rgNewMouseParms, 0, sizeof(m_rgNewMouseParms));
+	Q_memset(m_rgCheckMouseParam, 0, sizeof(m_rgCheckMouseParam));
 
-	m_rgNewMouseParms[ MOUSE_ACCEL_THRESHHOLD1 ] = 0;	// no 2x
-	m_rgNewMouseParms[ MOUSE_ACCEL_THRESHHOLD2 ] = 0;	// no 4x
-	m_rgNewMouseParms[ MOUSE_SPEED_FACTOR ] = 1;		// 0 = disabled, 1 = threshold 1 enabled, 2 = threshold 2 enabled
+	m_rgNewMouseParms[MOUSE_ACCEL_THRESHHOLD1] = 0;	// no 2x
+	m_rgNewMouseParms[MOUSE_ACCEL_THRESHHOLD2] = 0;	// no 4x
+	m_rgNewMouseParms[MOUSE_SPEED_FACTOR] = 1;		// 0 = disabled, 1 = threshold 1 enabled, 2 = threshold 2 enabled
 
-	m_fMouseParmsValid	= false;
+	m_fMouseParmsValid = false;
 	m_fJoystickAdvancedInit = false;
 	m_fHadJoysticks = false;
 	m_flLastForwardMove = 0.0;
 
 	// Initialize inputs
-	if ( IsPC() )
+	if (IsPC())
 	{
-		Init_Mouse ();
+		Init_Mouse();
 		Init_Keyboard();
 	}
-		
+
 	// Initialize third person camera controls.
 	Init_Camera();
 
@@ -1934,11 +1961,10 @@ void CInput::Shutdown_All(void)
 #endif
 }
 
-void CInput::LevelInit( void )
+void CInput::LevelInit(void)
 {
 #if defined( HL2_CLIENT_DLL )
 	// Remove any IK information
 	m_EntityGroundContact.RemoveAll();
 #endif
 }
-

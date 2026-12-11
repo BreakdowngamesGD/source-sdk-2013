@@ -81,10 +81,6 @@
 
 // Projective textures
 #include "C_Env_Projected_Texture.h"
-#include "rvb/rvb_camera.h"
-#include "rvb/rvb_thermal.h"
-#include "rvb/c_rvb_skidmarks.h"
-#include "rvb/c_rvb_glass.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -1199,7 +1195,6 @@ void CViewRender::PerformScreenSpaceEffects( int x, int y, int w, int h )
 
 	g_pScreenSpaceEffects->RenderEffects( x, y, w, h );
 
-	RVB_RenderThermalScreenPass( x, y, w, h );
 }
 
 
@@ -2056,7 +2051,6 @@ const char *COM_GetModDirectory();
 void CViewRender::RenderView( const CViewSetup &viewIn, int nClearFlags, int whatToDraw )
 {
 	CViewSetup view = viewIn;
-	RVB_OverrideView( &view );
 
 	m_UnderWaterOverlayMaterial.Shutdown();					// underwater view will set
 
@@ -5215,13 +5209,6 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 
 	// Draw any queued-up detail props from previously visited leaves
 	DetailObjectSystem()->RenderTranslucentDetailObjects( CurrentViewOrigin(), CurrentViewForward(), CurrentViewRight(), CurrentViewUp(), nDetailLeafCount, pDetailLeafList );
-
-	if ( !bInSkybox && !bShadowDepth )
-	{
-		RVB_DrawSkidmarks();
-		RVB_GlassClientDrawAll();
-		RVB_RenderThermalWorldPass();
-	}
 
 	// Reset the blend state.
 	render->SetBlend( 1 );

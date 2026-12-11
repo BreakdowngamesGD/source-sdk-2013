@@ -23,7 +23,6 @@
 #include <KeyValues.h>
 #include "filesystem.h"
 #include "matsys_controls/matsyscontrols.h"
-#include "rvb/vgui_rvb_panels.h"
 
 #ifdef SIXENSE
 #include "sixense/in_sixense.h"
@@ -217,7 +216,6 @@ void VGui_CreateGlobalPanels( void )
 #ifndef _X360
 	// Create mp3 player off of tool parent panel
 	MP3Player_Create( toolParent );
-	RVB_CreateVGUIPanels( gameToolParent );
 #endif
 #ifdef SIXENSE
 	g_pSixenseInput->CreateGUI( gameToolParent );
@@ -231,7 +229,6 @@ void VGui_Shutdown()
 #ifndef _X360
 	MP3Player_Destroy();
 #endif
-	RVB_DestroyVGUIPanels();
 
 	netgraphpanel->Destroy();
 	debugoverlaypanel->Destroy();

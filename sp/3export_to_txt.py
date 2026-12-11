@@ -7,8 +7,22 @@ TARGET_SUBDIR = ROOT_DIR / "src"  # <-- Change this
 
 # Put the exact .cpp and .h filenames you want to copy here
 TARGET_FILES = {
-    "navmesh_dynamic.cpp",
+    "npc_soldat.h",
+    "npc_soldat.cpp",
+    "npc_combine.h",
+    "npc_combine.cpp",
+    "npc_combines.h",
+    "npc_combines.cpp",
+    "npc_citizen17.h",
+    "npc_citizen17.cpp",
+    "ai_tactics.h",
+    "ai_tactics.cpp",
+    "navmesh_route.h",
+    "navmeshcover.h",
+    "navmeshdynamic.h",
     "navmesh_route.cpp",
+    "navmeshcover.cpp",
+    "navmesh_dynamic.cpp",
 }
 
 

@@ -14,9 +14,6 @@
 
 #include "filesystem.h"
 
-// Declare the external ConVar defined in npc_metropolice.cpp
-extern ConVar npc_metropolice_skinpack;
-
 // Husks generally use 90% of the original NPC's health
 
 ConVar	sk_husk_police_health( "sk_husk_police_health", "80" ); // From 90
@@ -103,26 +100,6 @@ void CNPC_HuskPolice::Precache(void)
 		else
 		{
 			pszFileName = pModelName;
-		}
-	}
-
-	// Skinpack redirection based on the metropolice skinpack ConVar
-	int iSkinPack = npc_metropolice_skinpack.GetInt();
-	if (iSkinPack > 0 && pszFileName && pszFileName[0])
-	{
-		char szSkinPackPath[512];
-
-		// Routes to your policeskinpack folder while keeping the husk filename
-		Q_snprintf(szSkinPackPath, sizeof(szSkinPackPath), "models/policeskinpack%d/%s", iSkinPack, pszFileName);
-
-		if (g_pFullFileSystem && g_pFullFileSystem->FileExists(szSkinPackPath))
-		{
-			SetModelName(AllocPooledString(szSkinPackPath));
-			pModelName = STRING(GetModelName());
-		}
-		else
-		{
-			DevWarning("Husk police skinpack model %s not found in pack %d, using default path.\n", pszFileName, iSkinPack);
 		}
 	}
 

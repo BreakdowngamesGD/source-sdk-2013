@@ -33,6 +33,7 @@
 //#define CAI_Sentence CAI_SentenceTalker
 #define COMBINE_SOLDIER_USES_RESPONSE_SYSTEM 1
 #endif
+#include "hlz/ai_tactics.h"
 
 // Used when only what combine to react to what the spotlight sees
 #define SF_COMBINE_NO_LOOK	(1 << 16)
@@ -43,6 +44,7 @@
 #define SF_COMBINE_REGENERATE ( 1 << 20 ) // Added by 1upD - soldier health regen spawnflag
 #define SF_COMBINE_NO_MANHACK_DEPLOY ( 1 << 21 ) // Blixibon -- Manhack toss spawnflag
 #endif
+// SF_NPC_USE_VANILLA_TACTICS ( 1 << 26 ) defined in hlz/ai_tactics.h
 
 //=========================================================
 //	>> CNPC_Combine
@@ -70,6 +72,18 @@ class CNPC_Combine : public CAI_BaseActor
 
 public:
 	CNPC_Combine();
+
+	// Modular asymmetric tactics controller & virtual doctrine extension hooks.
+	// Subclasses (npc_combine_s, npc_soldat, or custom clones) override these
+	// to run completely independent doctrines without touching base plumbing.
+	CAI_TacticsController m_Tactics;
+
+	virtual TacticsDoctrine_t	GetDefaultTacticsDoctrine() const { return TACTICS_DOCTRINE_COMBINE_OVERWATCH; }
+	virtual TacticalRole_t		GetDefaultTacticalRole() const;
+	virtual bool				UsesCustomTactics() const;
+	virtual int					SelectCustomDoctrineSchedule( void );
+	virtual int					TranslateTacticalActionToSchedule( TacticalAction_t action );
+	virtual int					GetTacticalBurstOverride( int iDefaultBurst ) const;
 
 	// Create components
 	virtual bool	CreateComponents();
@@ -479,6 +493,10 @@ private:
 		SCHED_COMBINE_HEAL,
 		SCHED_COMBINE_HEAL_TOSS,
 #endif
+		SCHED_COMBINE_TACTICS_MOVE,
+		SCHED_COMBINE_TACTICS_MOVE_AIM,
+		SCHED_COMBINE_TACTICS_FALLBACK,
+		SCHED_COMBINE_TACTICS_HOLD_LKP,
 		NEXT_SCHEDULE,
 	};
 
@@ -500,6 +518,9 @@ private:
 		TASK_COMBINE_HEAL,
 		TASK_COMBINE_HEAL_TOSS,
 #endif
+		TASK_COMBINE_TACTICS_SET_GOAL,
+		TASK_COMBINE_TACTICS_ARRIVE,
+		TASK_COMBINE_TACTICS_FACE_LKP,
 		NEXT_TASK
 	};
 

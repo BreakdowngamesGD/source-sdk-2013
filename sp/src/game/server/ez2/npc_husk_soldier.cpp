@@ -17,8 +17,6 @@
 
 // Husks generally use 90% of the original NPC's health
 
-extern ConVar npc_combine_skinpack;
-
 ConVar	sk_husk_soldier_health( "sk_husk_soldier_health", "90" ); // From 100
 ConVar	sk_husk_soldier_kick( "sk_husk_soldier_kick", "10" );
 ConVar	sk_husk_soldier_num_grenades( "sk_husk_soldier_num_grenades", "3" );
@@ -293,42 +291,6 @@ void CNPC_HuskSoldier::Precache()
 		else
 		{
 			pszFileName = pModelName;
-		}
-	}
-
-	// 1. CHECK FOR "super" IN THE FILENAME TO DETERMINE ELITE STATUS
-	if (pszFileName && Q_stristr(pszFileName, "super") != NULL)
-	{
-		m_tHuskSoldierType = HUSK_ELITE;
-		m_fIsElite = true;
-	}
-	else
-	{
-		m_fIsElite = false;
-
-		// If it's not a super unit and type is default, ascertain type normally from model keyvalues[cite: 1]
-		if (m_tHuskSoldierType == HUSK_DEFAULT)
-		{
-			int nTempModel = PrecacheModel(pModelName);
-			HuskSoldier_AscertainModelType(this, modelinfo->GetModel(nTempModel), m_tHuskSoldierType);
-		}
-	}
-
-	// 2. APPLY SKINPACK REDIRECTION
-	int iSkinPack = npc_combine_skinpack.GetInt();
-	if (iSkinPack > 0 && pszFileName && pszFileName[0])
-	{
-		char szSkinPackPath[512];
-		Q_snprintf(szSkinPackPath, sizeof(szSkinPackPath), "models/combineskinpack%d/%s", iSkinPack, pszFileName);
-
-		if (g_pFullFileSystem && g_pFullFileSystem->FileExists(szSkinPackPath))
-		{
-			SetModelName(AllocPooledString(szSkinPackPath));
-			pModelName = STRING(GetModelName());
-		}
-		else
-		{
-			DevWarning("Husk combine skinpack model %s not found in pack %d, using default path.\n", pszFileName, iSkinPack);
 		}
 	}
 

@@ -620,6 +620,15 @@ public:
 	virtual bool GetKeyValue( const char *szKeyName, char *szValue, int iMaxLen );
 #endif
 
+	// Modelpack & NPC Type Integration
+	void				SetNPCTypeName( const char *pszName );
+	const char *		GetNPCTypeName( void ) const;
+	virtual void		ApplyNPCTypeSettings( void );
+	virtual void		RefreshModelpackAppearance( bool bForceModelReload = false );
+	virtual void		Weapon_Equip( CBaseCombatWeapon *pWeapon );
+	bool				IsSkinSetInHammer( void ) const { return m_bSkinSetInHammer; }
+
+
 	//---------------------------------
 	
 	virtual void		PostConstructor( const char *szClassname );
@@ -2602,6 +2611,9 @@ protected:
 	virtual EyeGlow_t	* GetEyeGlowData(int i);
 	virtual int			GetNumGlows() { return 1; };
 #endif
+	// Modelpack & NPC Type data
+	string_t			m_iszNPCType;
+	bool				m_bSkinSetInHammer;
 };
 
 

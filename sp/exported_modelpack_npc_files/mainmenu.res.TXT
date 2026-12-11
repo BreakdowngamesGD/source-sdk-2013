@@ -1,0 +1,296 @@
+"MainMenu"
+{
+	// ==========================================
+	// ROOT LAUNCHER MENU (Category: "main")
+	// ==========================================
+
+	// ---- In-game only entries (these are what make Save/Load show up in maps) ----
+	"Main_ResumeGame"
+	{
+		"text"			"#GameUI_GameMenu_ResumeGame"
+		"command"		"cmd gamemenucommand resumegame"
+		"priority"		"100"
+		"family"		"ingame"
+		"category"		"main"
+	}
+	"Main_SaveGame"
+	{
+		"text"			"#GameUI_GameMenu_SaveGame"
+		"command"		"cmd gamepadui_opensavegamedialog"
+		"priority"		"90"
+		"family"		"ingame"
+		"category"		"main"
+	}
+	"Main_LoadGame"
+	{
+		"text"			"#GameUI_GameMenu_LoadGame"
+		"command"		"cmd gamepadui_openloadgamedialog hl2"
+		"priority"		"80"
+		"family"		"ingame"
+		"category"		"main"
+	}
+	"Main_Disconnect"
+	{
+		"text"			"#GameUI_GameMenu_Disconnect"
+		"command"		"cmd gamemenucommand disconnect"
+		"priority"		"15"
+		"family"		"ingame"
+		"category"		"main"
+	}
+
+	// ---- Title screen entries ----
+	"HL2"
+	{
+		"text"			"HALF-LIFE 2"
+		"command"		"category_hl2"
+		"priority"		"60"
+		"family"		"mainmenu"
+		"category"		"main"
+	}
+	"Ep1"
+	{
+		"text"			"HALF-LIFE 2: EPISODE ONE"
+		"command"		"category_ep1"
+		"priority"		"50"
+		"family"		"mainmenu"
+		"category"		"main"
+	}
+	"Ep2"
+	{
+		"text"			"HALF-LIFE 2: EPISODE TWO"
+		"command"		"category_ep2"
+		"priority"		"40"
+		"family"		"mainmenu"
+		"category"		"main"
+	}
+	"Extras"
+	{
+		"text"			"#GameUI_GameMenu_BonusMaps"
+		"command"		"cmd gamepadui_openbonusmapsdialog"
+		"priority"		"30"
+		"family"		"mainmenu"
+		"category"		"main"
+	}
+
+	// ---- Shown in both ----
+	"Options"
+	{
+		"text"			"#GameUI_GameMenu_Options"
+		"command"		"cmd gamepadui_openoptionsdialog"
+		"priority"		"20"
+		"family"		"all"
+		"category"		"main"
+	}
+	"Quit"
+	{
+		"text"			"#GameUI_GameMenu_Quit"
+		"command"		"cmd gamepadui_openquitgamedialog"
+		"priority"		"10"
+		"family"		"all"
+		"category"		"main"
+	}
+
+	// ==========================================
+	// HALF-LIFE 2 SUB-MENU (Category: "hl2")
+	// ==========================================
+	"HL2_ResumeGame"
+	{
+		"text"			"#GameUI_GameMenu_ResumeGame"
+		"command"		"cmd gamemenucommand resumegame"
+		"priority"		"80"
+		"family"		"ingame"
+		"category"		"hl2"
+	}
+	"HL2_NewGame"
+	{
+		"text"			"#GameUI_GameMenu_NewGame"
+		"command"		"cmd gamepadui_opennewgamedialog hl2"
+		"priority"		"70"
+		"family"		"all"
+		"category"		"hl2"
+	}
+	"HL2_SaveGame"
+	{
+		"text"			"#GameUI_GameMenu_SaveGame"
+		"command"		"cmd gamepadui_opensavegamedialog"
+		"priority"		"60"
+		"family"		"ingame"
+		"category"		"hl2"
+	}
+	"HL2_LoadGame"
+	{
+		"text"			"#GameUI_GameMenu_LoadGame"
+		"command"		"cmd gamepadui_openloadgamedialog hl2"
+		"priority"		"50"
+		"family"		"all"
+		"category"		"hl2"
+	}
+	"HL2_Options"
+	{
+		"text"			"#GameUI_GameMenu_Options"
+		"command"		"cmd gamepadui_openoptionsdialog"
+		"priority"		"40"
+		"family"		"all"
+		"category"		"hl2"
+	}
+	"HL2_Disconnect"
+	{
+		"text"			"#GameUI_GameMenu_Disconnect"
+		"command"		"cmd gamemenucommand disconnect"
+		"priority"		"20"
+		"family"		"ingame"
+		"category"		"hl2"
+	}
+	"HL2_Quit"
+	{
+		"text"			"#GameUI_GameMenu_Quit"
+		"command"		"cmd gamepadui_openquitgamedialog"
+		"priority"		"10"
+		"family"		"ingame"
+		"category"		"hl2"
+	}
+	"HL2_Back"
+	{
+		"text"			"BACK"
+		"command"		"category_main"
+		"priority"		"10"
+		"family"		"mainmenu"
+		"category"		"hl2"
+	}
+
+	// ==========================================
+	// EPISODE ONE SUB-MENU (Category: "ep1")
+	// ==========================================
+	"Ep1_ResumeGame"
+	{
+		"text"			"#GameUI_GameMenu_ResumeGame"
+		"command"		"cmd gamemenucommand resumegame"
+		"priority"		"80"
+		"family"		"ingame"
+		"category"		"ep1"
+	}
+	"Ep1_NewGame"
+	{
+		"text"			"#GameUI_GameMenu_NewGame"
+		"command"		"cmd gamepadui_opennewgamedialog ep1"
+		"priority"		"70"
+		"family"		"all"
+		"category"		"ep1"
+	}
+	"Ep1_SaveGame"
+	{
+		"text"			"#GameUI_GameMenu_SaveGame"
+		"command"		"cmd gamepadui_opensavegamedialog"
+		"priority"		"60"
+		"family"		"ingame"
+		"category"		"ep1"
+	}
+	"Ep1_LoadGame"
+	{
+		"text"			"#GameUI_GameMenu_LoadGame"
+		"command"		"cmd gamepadui_openloadgamedialog ep1"
+		"priority"		"50"
+		"family"		"all"
+		"category"		"ep1"
+	}
+	"Ep1_Options"
+	{
+		"text"			"#GameUI_GameMenu_Options"
+		"command"		"cmd gamepadui_openoptionsdialog"
+		"priority"		"40"
+		"family"		"all"
+		"category"		"ep1"
+	}
+	"Ep1_Disconnect"
+	{
+		"text"			"#GameUI_GameMenu_Disconnect"
+		"command"		"cmd gamemenucommand disconnect"
+		"priority"		"20"
+		"family"		"ingame"
+		"category"		"ep1"
+	}
+	"Ep1_Quit"
+	{
+		"text"			"#GameUI_GameMenu_Quit"
+		"command"		"cmd gamepadui_openquitgamedialog"
+		"priority"		"10"
+		"family"		"ingame"
+		"category"		"ep1"
+	}
+	"Ep1_Back"
+	{
+		"text"			"BACK"
+		"command"		"category_main"
+		"priority"		"10"
+		"family"		"mainmenu"
+		"category"		"ep1"
+	}
+
+	// ==========================================
+	// EPISODE TWO SUB-MENU (Category: "ep2")
+	// ==========================================
+	"Ep2_ResumeGame"
+	{
+		"text"			"#GameUI_GameMenu_ResumeGame"
+		"command"		"cmd gamemenucommand resumegame"
+		"priority"		"80"
+		"family"		"ingame"
+		"category"		"ep2"
+	}
+	"Ep2_NewGame"
+	{
+		"text"			"#GameUI_GameMenu_NewGame"
+		"command"		"cmd gamepadui_opennewgamedialog ep2"
+		"priority"		"70"
+		"family"		"all"
+		"category"		"ep2"
+	}
+	"Ep2_SaveGame"
+	{
+		"text"			"#GameUI_GameMenu_SaveGame"
+		"command"		"cmd gamepadui_opensavegamedialog"
+		"priority"		"60"
+		"family"		"ingame"
+		"category"		"ep2"
+	}
+	"Ep2_LoadGame"
+	{
+		"text"			"#GameUI_GameMenu_LoadGame"
+		"command"		"cmd gamepadui_openloadgamedialog ep2"
+		"priority"		"50"
+		"family"		"all"
+		"category"		"ep2"
+	}
+	"Ep2_Options"
+	{
+		"text"			"#GameUI_GameMenu_Options"
+		"command"		"cmd gamepadui_openoptionsdialog"
+		"priority"		"40"
+		"family"		"all"
+		"category"		"ep2"
+	}
+	"Ep2_Disconnect"
+	{
+		"text"			"#GameUI_GameMenu_Disconnect"
+		"command"		"cmd gamemenucommand disconnect"
+		"priority"		"20"
+		"family"		"ingame"
+		"category"		"ep2"
+	}
+	"Ep2_Quit"
+	{
+		"text"			"#GameUI_GameMenu_Quit"
+		"command"		"cmd gamepadui_openquitgamedialog"
+		"priority"		"10"
+		"family"		"ingame"
+		"category"		"ep2"
+	}
+	"Ep2_Back"
+	{
+		"text"			"BACK"
+		"command"		"category_main"
+		"priority"		"10"
+		"family"		"mainmenu"
+		"category"		"ep2"
+	}
+}

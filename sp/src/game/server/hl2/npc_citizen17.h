@@ -18,6 +18,7 @@
 #ifdef EZ2
 #include "ez2/ai_behavior_surrender.h"
 #endif
+#include "hlz/ai_tactics.h"
 
 struct SquadCandidate_t;
 
@@ -43,6 +44,7 @@ struct SquadCandidate_t;
 #ifdef MAPBASE
 #define SF_CITIZEN_PLAYER_TOGGLE_SQUAD ( 1 << 25 ) //33554432		Prevents the citizen from joining the squad automatically, but still being commandable if the player toggles it
 #endif
+// SF_NPC_USE_VANILLA_TACTICS ( 1 << 26 ) defined in hlz/ai_tactics.h
 
 //-------------------------------------
 // Animation events
@@ -92,6 +94,16 @@ public:
 		m_bInvestigateSounds = true; // Rebels should investigate sounds
 #endif
 	}
+
+	//---------------------------------
+	// Asymmetric Combat Tactics (Armed-Only & SF_NPC_USE_VANILLA_TACTICS gated)
+	//---------------------------------
+	CAI_TacticsController m_Tactics;
+
+	virtual bool	UsesCustomTactics() const;
+	virtual void	Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTarget = NULL, const Vector *pVelocity = NULL );
+	virtual Vector	GetAttackSpread( CBaseCombatWeapon *pWeapon, CBaseEntity *pTarget );
+	int				TranslateTacticalActionToSchedule( TacticalAction_t action );
 
 	//---------------------------------
 	bool			CreateBehaviors();
@@ -411,8 +423,12 @@ private:
 		SCHED_CITIZEN_RANGE_ATTACK1_ADVANCE,
 		SCHED_CITIZEN_RANGE_ATTACK1_SUPPRESS,
 		SCHED_CITIZEN_BURNING_STAND,
-		NEXT_SCHEDULE,
 #endif
+		SCHED_CITIZEN_TACTICS_MOVE,
+		SCHED_CITIZEN_TACTICS_FALLBACK,
+		SCHED_CITIZEN_TACTICS_AMBUSH_WAIT,
+		SCHED_CITIZEN_TACTICS_ROUT,
+		NEXT_SCHEDULE,
 		
 		TASK_CIT_HEAL = BaseClass::NEXT_TASK,
 		TASK_CIT_RPG_AUGER,
@@ -426,8 +442,11 @@ private:
 #ifdef EZ
 		TASK_CIT_DIE_INSTANTLY,
 		TASK_CIT_PAINT_SUPPRESSION_TARGET,
-		NEXT_TASK,
 #endif
+		TASK_CIT_TACTICS_SET_GOAL,
+		TASK_CIT_TACTICS_ARRIVE,
+		TASK_CIT_TACTICS_FACE_TARGET,
+		NEXT_TASK,
 	};
 
 	//-----------------------------------------------------

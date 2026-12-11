@@ -12,6 +12,7 @@
 #include "ai_tacticalservices.h"
 #include "npc_manhack.h"
 #include "npc_metropolice.h"
+#include "npc_modelpack_shared.h"
 #include "weapon_stunstick.h"
 #include "basegrenade_shared.h"
 #include "ai_route.h"
@@ -118,9 +119,6 @@ ConVar	sk_metropolice_stitch_tight_hitcount( "sk_metropolice_stitch_tight_hitcou
 ConVar	sk_metropolice_stitch_at_hitcount( "sk_metropolice_stitch_at_hitcount","1");
 ConVar	sk_metropolice_stitch_behind_hitcount( "sk_metropolice_stitch_behind_hitcount","3");
 ConVar	sk_metropolice_stitch_along_hitcount( "sk_metropolice_stitch_along_hitcount","2");
-
-// Skinpack ConVar for Metropolice (0 = default, 1 = policeskinpack1, 2 = policeskinpack2, etc.)
-ConVar npc_metropolice_skinpack("npc_metropolice_skinpack", "0", FCVAR_ARCHIVE, "Sets the skin pack subfolder for Metropolice models.");
 
 // Health ConVar for Elite Metropolice units
 ConVar sk_metropolice_elite_health("sk_metropolice_elite_health", "126", FCVAR_NONE, "Health for Elite Metropolice units.");
@@ -812,31 +810,15 @@ void CNPC_MetroPolice::Precache(void)
 		}
 	}
 
-	// 1. DETECT ELITE STATUS: Checks if filename starts with "police_eli" (10 characters)
-	if (pszFileName && Q_strnicmp(pszFileName, "police_eli", 10) == 0)
+	// 1. DETECT ELITE STATUS: Checks data-driven NPC type flags or filename starting with "police_eli"
+	const NPCTypeDef_t *pType = NPCModelpackSystem()->FindNPCType( GetNPCTypeName()[0] ? GetNPCTypeName() : GetClassname() );
+	if ( ( pType && V_stristr( pType->szFlags, "elite" ) ) || ( pszFileName && Q_strnicmp( pszFileName, "police_eli", 10 ) == 0 ) )
 	{
 		m_fIsElite = true;
 	}
 	else
 	{
 		m_fIsElite = false;
-	}
-
-	// 2. Skinpack redirection: Dynamically routes the exact filename into the active skinpack folder
-	int iSkinPack = npc_metropolice_skinpack.GetInt();
-	if (iSkinPack > 0 && pszFileName && pszFileName[0])
-	{
-		char szSkinPackPath[512];
-		Q_snprintf(szSkinPackPath, sizeof(szSkinPackPath), "models/policeskinpack%d/%s", iSkinPack, pszFileName);
-
-		if (g_pFullFileSystem && g_pFullFileSystem->FileExists(szSkinPackPath))
-		{
-			SetModelName(AllocPooledString(szSkinPackPath));
-		}
-		else
-		{
-			DevWarning("Police skinpack model %s not found in pack %d, using default path.\n", pszFileName, iSkinPack);
-		}
 	}
 
 	PrecacheModel(STRING(GetModelName()));

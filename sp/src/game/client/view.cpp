@@ -45,7 +45,6 @@
 #include "ScreenSpaceEffects.h"
 #include "sourcevr/isourcevirtualreality.h"
 #include "client_virtualreality.h"
-#include "rvb/rvb_camera.h"
 
 #if defined( REPLAY_ENABLED )
 #include "replay/ireplaysystem.h"
@@ -743,9 +742,6 @@ void CViewRender::SetUpViews()
 		// for keeping the camera control during pause.
 		g_pClientMode->OverrideView(&view);
 
-		// RVB: apply seat/vehicle camera override before skybox/shadow-frustum setup
-		// to avoid a 1-frame lag (RenderView also applies it).
-		RVB_OverrideView(&m_View);
 	}
 
 	// give the toolsystem a chance to override the view

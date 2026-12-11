@@ -8,6 +8,7 @@
 #include "ai_hull.h"
 #include "ai_motor.h"
 #include "npc_combines.h"
+#include "npc_modelpack_shared.h"
 #include "bitstring.h"
 #include "engine/IEngineSound.h"
 #include "soundent.h"
@@ -35,9 +36,6 @@ ConVar	sk_combine_s_kick( "sk_combine_s_kick","0");
 ConVar sk_combine_guard_health( "sk_combine_guard_health", "0");
 ConVar sk_combine_guard_kick( "sk_combine_guard_kick", "0");
 
-// 0 = Default Hammer model, 1 = combineskinpack1, 2 = combineskinpack2
-ConVar npc_combine_skinpack("npc_combine_skinpack", "0", FCVAR_ARCHIVE, "Sets the skin pack subfolder for Combine models.");
- 
 // Whether or not the combine guard should spawn health on death
 ConVar combine_guard_spawn_health( "combine_guard_spawn_health", "1" );
 
@@ -97,6 +95,43 @@ void CNPC_CombineS::Spawn( void )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: Refresh role & doctrine once spawned weapons and elite state settle
+//-----------------------------------------------------------------------------
+void CNPC_CombineS::PostNPCInit( void )
+{
+	BaseClass::PostNPCInit();
+
+	m_Tactics.SetDoctrine( GetDefaultTacticsDoctrine() );
+	m_Tactics.SetRole( GetDefaultTacticalRole() );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Default role mapping for Combine Overwatch (Subclasses can override)
+//-----------------------------------------------------------------------------
+TacticalRole_t CNPC_CombineS::GetDefaultTacticalRole() const
+{
+	CNPC_CombineS *pNonConst = const_cast<CNPC_CombineS *>(this);
+	if ( pNonConst->HasShotgun() )
+		return TACTICAL_ROLE_BREACHER;
+	if ( pNonConst->IsElite() )
+		return TACTICAL_ROLE_OVERWATCH;
+	return TACTICAL_ROLE_ASSAULT;
+}
+
+bool CNPC_CombineS::UsesCustomTactics() const
+{
+	return !HasSpawnFlags( SF_NPC_USE_VANILLA_TACTICS ) && BaseClass::UsesCustomTactics();
+}
+
+int CNPC_CombineS::SelectCustomDoctrineSchedule( void )
+{
+	if ( !UsesCustomTactics() )
+		return SCHED_NONE;
+
+	return BaseClass::SelectCustomDoctrineSchedule();
+}
+
+//-----------------------------------------------------------------------------
 // Purpose:
 // Input  :
 // Output :
@@ -125,31 +160,9 @@ void CNPC_CombineS::Precache()
 		}
 	}
 
-	int iSkinPack = npc_combine_skinpack.GetInt();
-	if (iSkinPack > 0 && pszFileName && pszFileName[0])
-	{
-		// Construct the target path in the skin pack folder
-		char szSkinPackPath[512];
-		Q_snprintf(szSkinPackPath, sizeof(szSkinPackPath), "models/combineskinpack%d/%s", iSkinPack, pszFileName);
-
-		// Check if the file actually exists in the filesystem before redirecting
-		if (g_pFullFileSystem && g_pFullFileSystem->FileExists(szSkinPackPath))
-		{
-			SetModelName(AllocPooledString(szSkinPackPath));
-			pModelName = STRING(GetModelName());
-		}
-		else
-		{
-			DevWarning("Skinpack model %s not found in pack %d, using default.\n", pszFileName, iSkinPack);
-		}
-	}
-
-	// Check elite status using the extracted filename so skinpacks don't break elites
-#ifdef MAPBASE
-	if (pszFileName && Q_strnicmp(pszFileName, "combine_super_sold", 18) == 0)
-#else
-	if (pszFileName && Q_stricmp(pszFileName, "combine_super_soldier.mdl") == 0)
-#endif
+	// Check elite status using data-driven NPC type flags or model filename
+	const NPCTypeDef_t *pType = NPCModelpackSystem()->FindNPCType( GetNPCTypeName()[0] ? GetNPCTypeName() : GetClassname() );
+	if ( ( pType && V_stristr( pType->szFlags, "elite" ) ) || ( pszFileName && Q_strnicmp( pszFileName, "combine_super_sold", 18 ) == 0 ) )
 	{
 		m_fIsElite = true;
 	}
@@ -210,25 +223,6 @@ void CNPC_CombineS::ClearAttackConditions( )
 
 void CNPC_CombineS::PrescheduleThink( void )
 {
-	/*//FIXME: This doesn't need to be in here, it's all debug info
-	if( HasCondition( COND_HEAR_PHYSICS_DANGER ) )
-	{
-		// Don't react unless we see the item!!
-		CSound *pSound = NULL;
-
-		pSound = GetLoudestSoundOfType( SOUND_PHYSICS_DANGER );
-
-		if( pSound )
-		{
-			if( FInViewCone( pSound->GetSoundReactOrigin() ) )
-			{
-				DevMsg( "OH CRAP!\n" );
-				NDebugOverlay::Line( EyePosition(), pSound->GetSoundReactOrigin(), 0, 0, 255, false, 2.0f );
-			}
-		}
-	}
-	*/
-
 	BaseClass::PrescheduleThink();
 }
 
@@ -344,7 +338,7 @@ void CNPC_CombineS::Event_Killed( const CTakeDamageInfo &info )
 {
 #ifdef EZ
 	// 1upD - Drop extra health and grenades if commandable combine killed by the player
-	if (info.GetAttacker()->IsPlayer() && IsCommandable() && GetState() < NPC_STATE_COMBAT)
+	if (info.GetAttacker() && info.GetAttacker()->IsPlayer() && IsCommandable() && GetState() < NPC_STATE_COMBAT)
 	{
 		DevMsg("EZ2 - Combine soldier killed by player outside of combat. Giving extra items. \n");
 		DropItem("item_healthvial", WorldSpaceCenter() + RandomVector(-4, 4), RandomAngle(0, 360));

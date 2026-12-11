@@ -1,19 +1,14 @@
 //=============================================================================//
-// Purpose: Modular Humanoid NPC Tactics Controller & Squad Coordinator.
-//          Works with standard Source schedules (no RunTask override needed).
+// Purpose: Asymmetric Tactical AI Controller & Squad Coordinator (Navmesh-Only)
 //
-//          Tactics come in more than one KIND ("doctrine"). Each controller is
-//          given one in Init() and it can be overridden globally with the
-//          convar ez2_tactics_doctrine_override (-1 = use what the NPC asked for).
-//
-//            TACTICS_DOCTRINE_SCORED       the original utility-scored behaviour
-//                                          (flank / bound / fallback / suppress / breach)
-//            TACTICS_DOCTRINE_RIFLE_SQUAD  USMC "Rifle Squad Tactics" (B2F2837):
-//                                          preparation -> conduct -> consolidation /
-//                                          exploitation, fix-and-flank or frontal
-//                                          attack, base-unit fire teams, buddy pairs
-//                                          (suppress / assess / move), 300-mil rule,
-//                                          squad formations, S.A.F.E. + A.C.E.
+// Implements six distinct tactical doctrines using Detour / g_EZ2NavMeshManager
+// spatial reasoning (zero legacy CAI_Network / CAI_Hint dependencies):
+//   1. TACTICS_DOCTRINE_SOLDAT            - Post-War Military Remnants (+T-72, Cover, High-Low Kneel & Civilian Escort)
+//   2. TACTICS_DOCTRINE_REBEL             - Organized Lambda Resistance (group03+ & Melee Ambushers)
+//   3. TACTICS_DOCTRINE_REFUGEE           - Armed Refugees & Rioters (group01/group02)
+//   4. TACTICS_DOCTRINE_COMBINE_OVERWATCH - Combine Overwatch (npc_combine_s)
+//   5. TACTICS_DOCTRINE_IRG               - IRG Guerrilla Fighters (npc_irg: Ambush, Diversion & Flank-Fade)
+//   6. TACTICS_DOCTRINE_USMC              - US Fireteam (npc_us_soldier: Base-of-Fire Suppression & Bounding)
 //=============================================================================//
 
 #ifndef AI_TACTICS_H
@@ -30,149 +25,175 @@
 class CAI_BaseNPC;
 class CAI_Squad;
 class CBaseEntity;
+class CBaseCombatWeapon;
+class CTakeDamageInfo;
 class CAI_TacticsController;
 struct Task_t;
-struct EZ2_NavHint_t;
-
-#define RIFLE_MAX_MEMBERS	16
-#define RIFLE_MAX_TEAMS		4		// fire teams of up to 4 men
 
 //-----------------------------------------------------------------------------
-// Which kind of tactics a controller runs
+// Hammer Spawnflag: When set, NPCs bypass all custom ai_tactics doctrines
+// and execute standard vanilla Valve / EZ2 AI.
+//-----------------------------------------------------------------------------
+#ifndef SF_NPC_USE_VANILLA_TACTICS
+#define SF_NPC_USE_VANILLA_TACTICS ( 1 << 26 )
+#endif
+
+#define TACTICS_MAX_SQUAD_MEMBERS 24
+
+//-----------------------------------------------------------------------------
+// Active Tactical Doctrines
 //-----------------------------------------------------------------------------
 enum TacticsDoctrine_t
 {
-	TACTICS_DOCTRINE_SCORED = 0,		// original behaviour
-	TACTICS_DOCTRINE_RIFLE_SQUAD,		// USMC rifle squad attack doctrine
+	TACTICS_DOCTRINE_NONE = 0,
+	TACTICS_DOCTRINE_SOLDAT,
+	TACTICS_DOCTRINE_REBEL,
+	TACTICS_DOCTRINE_REFUGEE,
+	TACTICS_DOCTRINE_COMBINE_OVERWATCH,
+	TACTICS_DOCTRINE_IRG,
+	TACTICS_DOCTRINE_USMC,
 
 	TACTICS_DOCTRINE_COUNT
 };
 
-const char* TacticsDoctrineName(TacticsDoctrine_t d);
-TacticsDoctrine_t	TacticsDoctrineFromString(const char* psz);	// "scored", "rifle_squad" / "rifle" / "usmc", or a number
-
+//-----------------------------------------------------------------------------
+// Tactical Sub-Roles
+//-----------------------------------------------------------------------------
 enum TacticalRole_t
 {
-	TACTICAL_ROLE_ASSAULT = 0,	// Riflemen / Grunts: flank, bound cover-to-cover, push   (rifle squad: maneuver element / fire teams)
-	TACTICAL_ROLE_BREACHER,		// Shotgunners / Wallhammers: close distance aggressively  (rifle squad: maneuver element / assault point)
-	TACTICAL_ROLE_SUPPORT,		// Leaders / Medics / RTO: hold favorable cover            (rifle squad: squad leader, stays with base unit)
-	TACTICAL_ROLE_OVERWATCH		// Snipers / Marksmen / Autorifle: hold vantage/range      (rifle squad: IAR / support-by-fire element)
+	TACTICAL_ROLE_ASSAULT = 0,
+	TACTICAL_ROLE_BREACHER,
+	TACTICAL_ROLE_SUPPORT,
+	TACTICAL_ROLE_OVERWATCH
 };
 
+//-----------------------------------------------------------------------------
+// Diagnostic / Coordinator Postures
+//-----------------------------------------------------------------------------
 enum TacticalPosture_t
 {
 	TACTIC_NONE = 0,
+
+	// Soldat Remnants
+	TACTIC_HOLD_COVER,
+	TACTIC_HOLD_ANGLE,
+	TACTIC_RELOCATE,
+	TACTIC_CONCEALED,
+	TACTIC_BOUNDING_FALLBACK,
+	TACTIC_ARMOR_SUPPORT,
+	TACTIC_ESCORT_CIVILIAN,
+
+	// Lambda Resistance Rebels
 	TACTIC_FLANK,
-	TACTIC_BOUNDING_ADVANCE,
-	TACTIC_FALLBACK,
-	TACTIC_SUPPRESS_AND_HOLD,
-	TACTIC_BREACH_PUSH,
+	TACTIC_FIX_BY_FIRE,
+	TACTIC_GUERRILLA_FADE,
+	TACTIC_SURGE,
+	TACTIC_MELEE_AMBUSH_WAIT,
+	TACTIC_MELEE_AMBUSH_STRIKE,
 
-	// rifle squad doctrine
-	TACTIC_FIX_BY_FIRE,			// support by fire / "fore" buddy suppressing
-	TACTIC_BUDDY_RUSH,			// "aft" buddy moving under cover of his partner
-	TACTIC_ASSEMBLE,			// assembly area / attack position, taking formation slot
-	TACTIC_COMMAND,				// squad leader keeping station on the base unit
-	TACTIC_CONSOLIDATE,			// S.A.F.E. sector of the all-round defence
-	TACTIC_EXPLOIT				// continuation of the attack / pursuit
+	// Armed Refugees / Rioters
+	TACTIC_PANIC_SPRAY,
+	TACTIC_ROUT,
+	TACTIC_MELEE_RIOT_RUSH,
+
+	// Combine Overwatch
+	TACTIC_OVERWATCH_BOUND,
+	TACTIC_OVERWATCH_SUPPRESS,
+	TACTIC_OVERWATCH_BREACH,
+	TACTIC_OVERWATCH_FLUSH,
+	TACTIC_OVERWATCH_PIN,
+
+	// IRG Guerrilla Fighters
+	TACTIC_IRG_AMBUSH_HOLD,
+	TACTIC_IRG_DIVERSION,
+	TACTIC_IRG_FLANK,
+	TACTIC_IRG_REPOSITION,
+
+	// USMC Fireteam
+	TACTIC_USMC_BASE_OF_FIRE,
+	TACTIC_USMC_BOUND,
+	TACTIC_USMC_FLANK,
+	TACTIC_USMC_SUPPRESSED
 };
 
 //-----------------------------------------------------------------------------
-// Rifle squad doctrine
+// Generic Tactical Actions (mapped to NPC-class-specific schedules)
 //-----------------------------------------------------------------------------
-enum RifleSquadPhase_t
+enum TacticalAction_t
 {
-	RIFLE_PHASE_NONE = 0,
-	RIFLE_PHASE_PREPARE,		// Preparation: assemble, form up in column, METT-TC picks the form of maneuver
-	RIFLE_PHASE_FIX,			// Support-by-fire fixes the enemy; maneuver element takes attack position / moves to the flank
-	RIFLE_PHASE_MANEUVER,		// Conduct, LD -> assault position: fire teams bound off the base unit (or hold at the flank)
-	RIFLE_PHASE_ASSAULT,		// Conduct, assault position -> objective: buddy rushes, then everyone goes through
-	RIFLE_PHASE_CONSOLIDATE,	// S.A.F.E. (Security, Automatic weapons, Fields of fire, Entrench) then A.C.E. reports
-	RIFLE_PHASE_EXPLOIT			// Pursuit by fire / continuation of the attack
+	TACTIC_ACT_NONE = 0,
+	TACTIC_ACT_MOVE_RUN,
+	TACTIC_ACT_MOVE_AIM,
+	TACTIC_ACT_WALK_AIM,
+	TACTIC_ACT_FALLBACK,
+	TACTIC_ACT_HOLD_LKP,
+	TACTIC_ACT_FIRE_BURST,
+	TACTIC_ACT_HIDE_CROUCH,
+	TACTIC_ACT_RELOAD_COVER,
+	TACTIC_ACT_FLUSH_ALTFIRE,
+	TACTIC_ACT_FLUSH_GRENADE,
+	TACTIC_ACT_CHASE,
+	TACTIC_ACT_MELEE_AMBUSH_WAIT,
+	TACTIC_ACT_MELEE_STRIKE,
+	TACTIC_ACT_ROUT,
+	TACTIC_ACT_AMBUSH_HOLD,
+	TACTIC_ACT_FLANK_STEALTH,
+	TACTIC_ACT_FADE_REPOSITION
 };
 
-enum RifleManeuver_t
+//-----------------------------------------------------------------------------
+// Combine Overwatch Squad Telemetry Network
+//-----------------------------------------------------------------------------
+struct CombineSquadNetwork_t
 {
-	RIFLE_MANEUVER_FRONTAL = 0,	// overwhelming odds / nothing to fix with
-	RIFLE_MANEUVER_FLANK		// fix and flank
-};
-
-enum RifleFormation_t
-{
-	RIFLE_FORM_COLUMN = 0,
-	RIFLE_FORM_WEDGE,
-	RIFLE_FORM_VEE,
-	RIFLE_FORM_LINE,
-	RIFLE_FORM_ECHELON_LEFT,
-	RIFLE_FORM_ECHELON_RIGHT,
-	RIFLE_FORM_CIRCLE			// all-round security at the halt
-};
-
-// One plan per squad, run by whichever squad member thinks first (see UpdateRifleSquadPlan).
-struct RifleSquadPlan_t
-{
-	RifleSquadPlan_t()
+	CombineSquadNetwork_t()
 	{
 		pSquad = NULL;
-		phase = RIFLE_PHASE_NONE;
-		maneuver = RIFLE_MANEUVER_FRONTAL;
-		formation = RIFLE_FORM_COLUMN;
-		iFlankSide = 1;
-		bHasSupport = false;
-		bObjectiveSeen = false;
-		nStartStrength = 0;
-		nManeuver = 0;
-		nTeams = 1;
-		iBaseTeam = 0;
-		iBoundCycle = 0;
-		iConsolidateSerial = 0;
-		nSectors = 0;
-		nFlankArrived = 0;
-		nSupportSeeing = 0;
-		flNextThink = 0.0f;
-		flPhaseStart = 0.0f;
-		flNextBound = 0.0f;
-		flLastSeenTime = 0.0f;
-		flBaseTeamDist = 0.0f;
-		flAvgManeuverDist = 0.0f;
-		vecObjective = vec3_origin;
-		vecCenter = vec3_origin;
-		vecDir = Vector(1, 0, 0);
-		vecBaseTeamPos = vec3_origin;
+		vecSharedTargetPos = vec3_origin;
+		vecSharedTargetVel = vec3_origin;
+		flLastVisualTime = 0.0f;
+		flTargetCoverDuration = 0.0f;
+		flNextTelemetryTick = 0.0f;
+		flNextFlushTime = 0.0f;
+		bAnyVisual = false;
+		iBoundElement = 0;
+		flNextBoundSwitchTime = 0.0f;
 	}
 
-	CAI_Squad* pSquad;
-	RifleSquadPhase_t	phase;
-	RifleManeuver_t		maneuver;
-	RifleFormation_t	formation;
-	int					iFlankSide;			// +1 / -1
-	bool				bHasSupport;
-	bool				bObjectiveSeen;
-	int					nStartStrength;		// squad strength when the attack began (for A.C.E. / stall checks)
-	int					nManeuver;			// men in the maneuver element
-	int					nTeams;				// fire teams in the maneuver element
-	int					iBaseTeam;			// the base unit fire team
-	int					iBoundCycle;		// flips which buddy of each pair moves
-	int					iConsolidateSerial;	// bumps on every consolidation (A.C.E. reports once per serial)
-	int					nSectors;
-	int					nFlankArrived;
-	int					nSupportSeeing;
-	float				flNextThink;
-	float				flPhaseStart;
-	float				flNextBound;
-	float				flLastSeenTime;
-	float				flBaseTeamDist;		// base unit's average distance to the objective
-	float				flAvgManeuverDist;
-	Vector				vecObjective;		// seen position, or last known position
-	Vector				vecCenter;			// squad leader (reference man)
-	Vector				vecDir;				// reference man -> objective (flat, normalised)
-	Vector				vecBaseTeamPos;
-	EHANDLE				hEnemy;
+	CAI_Squad *pSquad;
+	EHANDLE hPrimaryEnemy;
+	Vector vecSharedTargetPos;
+	Vector vecSharedTargetVel;
+	float flLastVisualTime;
+	float flTargetCoverDuration;
+	float flNextTelemetryTick;
+	float flNextFlushTime;
+	bool bAnyVisual;
+	int iBoundElement; // 0 = Element Alpha fires while Bravo bounds; 1 = vice versa
+	float flNextBoundSwitchTime;
+	EHANDLE hFlushUnit;
+	EHANDLE hPinLeftUnit;
+	EHANDLE hPinRightUnit;
 };
 
 //-----------------------------------------------------------------------------
-// Squad-level coordinator: prevents bunching on the same cover/flank point
-// and balances flankers vs. suppressors. Also owns the rifle squad plans.
+// Global Tactical Utilities & Classification Helpers
+//-----------------------------------------------------------------------------
+const char *TacticsDoctrineName( TacticsDoctrine_t d );
+TacticsDoctrine_t TacticsDoctrineFromString( const char *psz );
+bool IsTacticsDebugEnabled();
+
+// Parses "group01", "group02", "group03", "group04", etc. from model name.
+// Falls back cleanly based on citizen type if non-standard model path.
+int GetCitizenModelGroup( const CBaseEntity *pEntity );
+bool IsArmedCitizen( const CBaseEntity *pEntity );
+bool IsMeleeWeaponEntity( CBaseCombatWeapon *pWeapon );
+TacticsDoctrine_t ResolveCitizenDoctrine( CBaseEntity *pCitizen );
+
+bool SnapPointToNavMesh( const Vector &vecPos, Vector &outPos, float flSearchRadiusXZ = 96.0f, CAI_BaseNPC *pNPC = NULL );
+
+//-----------------------------------------------------------------------------
+// Squad & World Coordinator
 //-----------------------------------------------------------------------------
 class CEZ2_TacticsSquadCoordinator
 {
@@ -185,44 +206,67 @@ public:
 		float flExpireTime;
 	};
 
-	void ClaimPosition(CBaseEntity* pClaimant, const Vector& vecPos, TacticalPosture_t posture, float flDuration = 6.0f);
-	void ReleaseClaim(CBaseEntity* pClaimant);
-	bool IsPositionClaimedByOther(CBaseEntity* pClaimant, const Vector& vecPos, float flMinSpacing = 128.0f);
-	void CountSquadPostures(CAI_Squad* pSquad, CAI_BaseNPC* pExclude, int& outFlankers, int& outSuppressors);
+	struct CivilianEscortClaim_t
+	{
+		EHANDLE hSoldat;
+		EHANDLE hCitizen;
+		Vector vecSafeHaven;
+		float flExpireTime;
+	};
 
-	// --- rifle squad doctrine ---
-	void RegisterController(CAI_TacticsController* pCtrl);
-	void UnregisterController(CAI_TacticsController* pCtrl);
-	int  CollectRifleMembers(CAI_Squad* pSquad, CAI_TacticsController** pOut, int nMax);
+	void ClaimPosition( CBaseEntity *pClaimant, const Vector &vecPos, TacticalPosture_t posture, float flDuration = 6.0f );
+	void ReleaseClaim( CBaseEntity *pClaimant );
+	bool IsPositionClaimedByOther( CBaseEntity *pClaimant, const Vector &vecPos, float flMinSpacing = 128.0f );
+	void CountSquadPostures( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, int &outFlankers, int &outSuppressors );
 
-	RifleSquadPlan_t* FindRifleSquadPlan(CAI_Squad* pSquad);
-	void UpdateRifleSquadPlan(CAI_Squad* pSquad);	// cheap: throttled, safe for every member to call
+	void RegisterController( CAI_TacticsController *pCtrl );
+	void UnregisterController( CAI_TacticsController *pCtrl );
+	const std::vector<CAI_TacticsController *> &GetControllers() const { return m_Controllers; }
+
+	// Overwatch telemetry network
+	void UpdateCombineTelemetry( CAI_Squad *pSquad, CBaseEntity *pEnemy, const Vector &vecPos, bool bVisual );
+	CombineSquadNetwork_t *GetCombineNetwork( CAI_Squad *pSquad, bool bCreate = false );
+	void TickCombineSquadNetwork( CAI_Squad *pSquad );
+
+	// Rebel fix-and-flank balancer (max 2 fixers per squad)
+	void CountRebelSquadSlots( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, int &outFixers, int &outFlankers );
+	bool CanClaimRebelFixerSlot( CAI_Squad *pSquad, CAI_BaseNPC *pExclude );
+
+	// IRG guerrilla diversion-and-flank balancer
+	void CountIrgSquadSlots( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, int &outDiversions, int &outFlankers );
+	bool ShouldIrgBeDiversion( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, int &outDiversions, int &outFlankers );
+	bool HasIrgActiveFlankerInPosition( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, CBaseEntity *pEnemy );
+
+	// USMC fireteam base-of-fire & bounding balancer
+	void CountUsmcSquadSlots( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, int &outBaseOfFire, int &outBounders );
+	bool ShouldUsmcBeBaseOfFire( CAI_Squad *pSquad, CAI_BaseNPC *pExclude, TacticalRole_t selfRole, int &outBaseOfFire, int &outBounders );
+	bool HasUsmcBaseOfFireActive( CAI_Squad *pSquad, CAI_BaseNPC *pExclude );
+
+	// Soldat buddy pairs & threat balance
+	CAI_TacticsController *FindBuddySoldat( CAI_TacticsController *pSelf, float flMaxDist = 600.0f );
+	bool EvaluateSoldatThreatBalance( CAI_TacticsController *pSelf, float &outThreatRatio, int &outPeakCount, int &outAliveCount );
+
+	// Soldat single-escort assignment for unarmed citizens
+	bool TryClaimCivilianEscort( CAI_BaseNPC *pSoldat, CBaseEntity *pUnarmedCit, const Vector &vecSafeHaven );
+	void ReleaseCivilianEscort( CBaseEntity *pSoldat );
+	void ReleaseEscortForCitizen( CBaseEntity *pCitizen );
+	bool IsUnarmedCitizenAlreadyEscorted( CBaseEntity *pCitizen, CBaseEntity *pIgnoreSoldat = NULL, float flClusterRadius = 220.0f );
+	bool GetEscortAssignment( CBaseEntity *pSoldat, CBaseEntity **ppOutCitizen, Vector *pOutHaven );
 
 private:
 	void PruneExpired();
-
-	void RemoveRifleSquadPlan(CAI_Squad* pSquad);
-	void SetRiflePhase(RifleSquadPlan_t& P, RifleSquadPhase_t phase);
-	void ChooseManeuver(RifleSquadPlan_t& P, CAI_TacticsController* pLeader, int nManeuver, int nSupport, int n);
-	void AssignRifleRoles(RifleSquadPlan_t& P, CAI_TacticsController** men, int n);
+	void RemoveCombineNetwork( CAI_Squad *pSquad );
 
 	std::vector<TacticalClaim_t> m_Claims;
-	std::vector<CAI_TacticsController*> m_Controllers;
-	std::vector<RifleSquadPlan_t> m_Plans;
+	std::vector<CAI_TacticsController *> m_Controllers;
+	std::vector<CombineSquadNetwork_t> m_CombineNetworks;
+	std::vector<CivilianEscortClaim_t> m_EscortClaims;
 };
 
 extern CEZ2_TacticsSquadCoordinator g_EZ2TacticsCoordinator;
 
 //-----------------------------------------------------------------------------
-// Per-NPC pluggable tactics controller.
-// Call Init() in Spawn(), Update() in PrescheduleThink(),
-// SelectTacticalSchedule() in SelectCombatSchedule()/SelectSchedule(),
-// StartTacticalTask() in StartTask(), and OnKilled() in Event_Killed/UpdateOnRemove.
-//
-// Rifle squad doctrine extras (optional hooks):
-//   SelectPostCombatSchedule()  call from SelectSchedule() when NOT in combat (consolidation / exploitation)
-//   IsRifleOperationActive()    veto patrol / chatter while true
-//   WantsAceReport()/GetAceReport()  A.C.E. voice lines during consolidation
+// Per-NPC Modular Tactics Controller
 //-----------------------------------------------------------------------------
 class CAI_TacticsController
 {
@@ -230,96 +274,195 @@ public:
 	CAI_TacticsController();
 	~CAI_TacticsController();
 
-	void Init(CAI_BaseNPC* pOwner, TacticalRole_t role = TACTICAL_ROLE_ASSAULT, TacticsDoctrine_t doctrine = TACTICS_DOCTRINE_SCORED);
-	void SetRole(TacticalRole_t role) { m_Role = role; }
+	void Init( CAI_BaseNPC *pOwner, TacticalRole_t role = TACTICAL_ROLE_ASSAULT, TacticsDoctrine_t doctrine = TACTICS_DOCTRINE_NONE );
+
+	void SetRole( TacticalRole_t role ) { m_Role = role; }
 	TacticalRole_t GetRole() const { return m_Role; }
 
-	void SetDoctrine(TacticsDoctrine_t doctrine) { m_Doctrine = doctrine; }
+	void SetSoldatRole( int iSoldatRole ) { m_iSoldatRole = iSoldatRole; }
+	int GetSoldatRole() const { return m_iSoldatRole; }
+
+	void SetDoctrine( TacticsDoctrine_t doctrine ) { m_Doctrine = doctrine; }
 	TacticsDoctrine_t GetDoctrine() const { return m_Doctrine; }
-	TacticsDoctrine_t GetEffectiveDoctrine() const;		// honours ez2_tactics_doctrine_override
+	TacticsDoctrine_t GetEffectiveDoctrine() const;
+	bool UsesCustomDoctrine() const;
 
 	void Update();
-	int  SelectTacticalSchedule();
-	bool StartTacticalTask(const Task_t* pTask);
-
-	// Optional no-op stub; RunTask is NOT required on any NPC using CAI_TacticsController.
-	inline bool RunTacticalTask(const Task_t* /*pTask*/) { return false; }
-
+	TacticalAction_t EvaluateTacticalAction();
+	int SelectTacticalSchedule();
+	bool StartTacticalTask( const Task_t *pTask );
+	inline bool RunTacticalTask( const Task_t * /*pTask*/ ) { return false; }
 	void OnKilled();
 
-	TacticalPosture_t GetActivePosture() const { return m_ActivePosture; }
-	const Vector& GetTacticalGoal() const { return m_vecTacticalGoal; }
+	// Event notifications from owning NPC
+	void OnEnemyTelemetry( CBaseEntity *pEnemy, const Vector &vecPos );
+	void OnTakeDamage( const CTakeDamageInfo &info );
+	void OnBulletWhiz( const Vector &vecSoundOrigin );
+	void OnDangerSound( const Vector &vecSoundOrigin );
+	void OnFriendlyKilled( CBaseEntity *pFriend );
+	void OnWeaponChanged( CBaseCombatWeapon *pNewWeapon );
+	void OnFiredBurst();
 
-	// ---- rifle squad doctrine, outside of combat ----
-	// Consolidation (S.A.F.E. all-round security) and exploitation (continue the attack).
-	// Returns SCHED_NONE when not applicable.
-	int  SelectPostCombatSchedule();
-	bool IsRifleOperationActive();									// consolidating or exploiting
-	bool WantsAceReport();											// true once per consolidation, staggered per man
-	void GetAceReport(int& nAmmoPct, int& nCasualties);				// Ammo %, Casualties (A.C.E.; equipment is up to you)
-	RifleSquadPhase_t GetRiflePhase();
+	// Tactical state queries for NPC classes
+	int GetTacticalBurstOverride( int iDefaultBurst ) const;
+	bool ShouldUsePanicSpread() const;
+	bool IsSuppressed() const { return m_flSuppression >= 65.0f; }
+	bool IsBoundingFallback() const { return m_ActivePosture == TACTIC_BOUNDING_FALLBACK; }
+	bool IsEscortingCivilian() const { return m_ActivePosture == TACTIC_ESCORT_CIVILIAN; }
+	bool IsArmorSupported() const { return m_bArmorSupportActive; }
+	bool IsRouting() const { return m_ActivePosture == TACTIC_ROUT; }
+	float GetSuppression() const { return m_flSuppression; }
+	float GetMorale() const { return m_flEffectiveMorale; }
+
+	// Posture / cover queries (NPC subclasses invoke protected Crouch()/Stand() safely)
+	bool IsHighLowKneeling() const { return m_bHighLowKneeling; }
+	bool WantsTacticalCrouch() const;
+	bool WantsTacticalStand() const { return m_bHighLowJustReleased; }
+	void ConsumeHighLowRelease() { m_bHighLowJustReleased = false; }
+
+	// IRG tactical queries
+	bool IsIrgAmbushHolding() const { return m_ActivePosture == TACTIC_IRG_AMBUSH_HOLD; }
+	bool ShouldSpringIrgAmbush() const { return !m_bIrgAmbushReady; }
+	bool IsIrgDiversion() const { return m_ActivePosture == TACTIC_IRG_DIVERSION; }
+	bool IsIrgFlanking() const { return m_ActivePosture == TACTIC_IRG_FLANK; }
+	bool IsIrgRepositioning() const { return m_ActivePosture == TACTIC_IRG_REPOSITION; }
+	bool HasIrgSurpriseBonus() const { return gpGlobals->curtime < m_flIrgSurpriseBonusUntil; }
+
+	// USMC tactical queries
+	bool IsUsmcBaseOfFire() const { return m_ActivePosture == TACTIC_USMC_BASE_OF_FIRE; }
+	bool IsUsmcBounding() const { return m_ActivePosture == TACTIC_USMC_BOUND; }
+	bool IsUsmcFlanking() const { return m_ActivePosture == TACTIC_USMC_FLANK; }
+	bool IsUsmcSuppressedHold() const { return m_ActivePosture == TACTIC_USMC_SUPPRESSED; }
+
+	TacticalPosture_t GetActivePosture() const { return m_ActivePosture; }
+	const Vector &GetTacticalGoal() const { return m_vecTacticalGoal; }
+	const Vector &GetFaceTarget() const { return m_vecFaceTarget; }
+	int GetMoveActivity() const { return m_eMoveActivity; }
+	bool ShouldCrouchOnArrival() const { return m_bCrouchOnArrival; }
+	float GetArrivalTolerance() const { return m_flArrivalTolerance; }
+
+	bool ApplyTacticalMoveGoal();
+
+	// Reusable Navmesh Spatial Engine (Detour + g_EZ2NavMeshManager only)
+	bool FindTacticalNavCover( const Vector &vecSearchOrigin, const Vector &vecThreatEye, float flMinDist, float flMaxDist, Vector &outGoal, Vector &outPeekDir, bool &outCrouchCover, bool bPreferCloser = false, bool bAvoidForwardCone = false, const Vector *pEnemyFwd = NULL );
+	bool FindNavFlankPosition( CBaseEntity *pEnemy, float flSideBias, Vector &outGoal, bool &outCrouchCover );
+	bool FindNavFallbackArea( CBaseEntity *pEnemy, float flMinGain, float flMaxDist, Vector &outGoal, bool &outCrouchCover );
+	bool FindNavSafeHavenArea( const Vector &vecCivPos, const Vector &vecThreatPos, Vector &outGoal );
+	bool FindNavBlindCornerCover( CBaseEntity *pEnemy, Vector &outGoal, Vector &outFaceTarget );
+	bool ValidateReachableGoal( const Vector &vecGoal, float *outPathDist = NULL ) const;
 
 private:
 	friend class CEZ2_TacticsSquadCoordinator;
 
 	void ReleaseActiveClaims();
-	void DrawDebugOverlays(CBaseEntity* pEnemy);
+	void DrawDebugOverlays( CBaseEntity *pEnemy );
+	TacticalAction_t BeginNavMove( const Vector &vecGoal, TacticalPosture_t posture, int moveAct, float flHold, float flClaim, bool bCrouchArrive = false, float flTol = 48.0f );
 
-	float ScoreFlank(CBaseEntity* pEnemy, float flDist, bool bSeen, int nFlankers, int nSuppressors) const;
-	float ScoreBoundingAdvance(CBaseEntity* pEnemy, float flDist, bool bSeen) const;
-	float ScoreFallback(CBaseEntity* pEnemy, float flDist, bool bSeen) const;
-	float ScoreSuppress(CBaseEntity* pEnemy, float flDist, bool bSeen, int nSuppressors) const;
-	float ScoreBreachPush(CBaseEntity* pEnemy, float flDist, bool bSeen) const;
+	// Doctrine evaluators
+	TacticalAction_t EvaluateSoldatDoctrine( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateRebelDoctrine( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateRefugeeDoctrine( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateCombineOverwatchDoctrine( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateIrgDoctrine( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateUsmcDoctrine( CBaseEntity *pEnemy );
 
-	bool FindFlankPosition(CBaseEntity* pEnemy, Vector& outGoal);
-	bool FindAdvanceCoverPosition(CBaseEntity* pEnemy, Vector& outGoal);
-	bool FindFallbackCoverPosition(CBaseEntity* pEnemy, Vector& outGoal);
-	bool ValidateReachableGoal(const Vector& vecGoal) const;
+	// Soldat helpers
+	CBaseEntity *FindNearbyFriendlyT72( float flMaxDist = 1200.0f ) const;
+	bool IsInsideTankMuzzleCone( CBaseEntity *pTank, const Vector &vecTestPos ) const;
+	bool FindTankFlankCover( CBaseEntity *pTank, CBaseEntity *pEnemy, Vector &outGoal, bool &outCrouch );
+	CBaseEntity *SelectSoldatPriorityTarget( CBaseEntity *pCurrentEnemy, CBaseEntity *pTank );
+	bool CheckCitizenSeparationRepulsion( Vector &outEscapeGoal );
+	TacticalAction_t EvaluateSoldatEscort( CBaseEntity *pEnemy );
+	bool HasNavCoverAtOrigin( const Vector &vecPos, const Vector &vecThreatEye ) const;
+	void UpdateSoldatHighLowKneel( CBaseEntity *pEnemy );
 
-	// --- kinds of tactics ---
-	int  SelectScoredSchedule(CBaseEntity* pEnemy);			// the original behaviour, unchanged
-	int  SelectRifleSquadSchedule(CBaseEntity* pEnemy);		// USMC rifle squad
+	// Citizen helpers
+	TacticalAction_t EvaluateRebelMeleeAmbush( CBaseEntity *pEnemy );
+	TacticalAction_t EvaluateRefugeeMeleeRiot( CBaseEntity *pEnemy );
+	bool CheckRebelBuddyRescue( CBaseEntity *pEnemy );
+	bool IsTargetDistractedOrVulnerable( CBaseEntity *pEnemy ) const;
+	bool ComputeCivilianCentroid( Vector &outCentroid, int &outCount, float flRadius = 550.0f ) const;
 
-	// --- rifle squad doctrine ---
-	int  BeginMove(const Vector& vecGoal, TacticalPosture_t posture, float flHold, float flClaim);
-	int  RifleFireOrHold(bool bCanShoot, bool bBlocked);
-	int  RifleSupportByFire(RifleSquadPlan_t& P, CBaseEntity* pEnemy, bool bSeen, float flDist, float flSinceSeen, bool bCanShoot, bool bBlocked);
-	int  RifleLeader(RifleSquadPlan_t& P, CBaseEntity* pEnemy, bool bCanShoot, bool bBlocked);
-	int  RifleManeuverElement(RifleSquadPlan_t& P, CBaseEntity* pEnemy, bool bSeen, float flDist, bool bCanShoot, bool bBlocked);
-	int  RifleBuddyBound(RifleSquadPlan_t& P, CBaseEntity* pEnemy, bool bCanShoot, bool bBlocked, bool bShort);
+	// Overwatch helpers
+	int GetOverwatchElementIndex() const;
 
-	bool FriendlyInFireArc(CBaseEntity* pEnemy);			// the 300 mil rule
-	bool GetRifleFormationPoint(const RifleSquadPlan_t& P, Vector& outPos);
-	bool FindRifleRushPosition(CBaseEntity* pEnemy, const RifleSquadPlan_t& P, float flLen, Vector& outGoal);
-	bool FindRifleFlankPosition(CBaseEntity* pEnemy, const RifleSquadPlan_t& P, Vector& outGoal);
-
-	CAI_BaseNPC* m_pOwner;
+	CAI_BaseNPC *m_pOwner;
 	TacticalRole_t m_Role;
+	int m_iSoldatRole;
 	TacticsDoctrine_t m_Doctrine;
 	TacticalPosture_t m_ActivePosture;
 
 	Vector m_vecTacticalGoal;
+	Vector m_vecFaceTarget;
+	Vector m_vecLastPeekPos;
+	Vector m_vecLastEnemyLKP;
+	int m_eMoveActivity;
+	float m_flArrivalTolerance;
 	bool m_bMovingToGoal;
 	bool m_bCrouchOnArrival;
-	EZ2_NavHint_t* m_pClaimedHint;
+	bool m_bAtGoal;
 
 	float m_flNextEvalTime;
 	float m_flPostureHoldUntil;
 	float m_flGoalStartedTime;
+	float m_flLastThinkTime;
+	float m_flLastSeenEnemyTime;
+	float m_flCoverEnterTime;
+	float m_flPeekStartTime;
+
+	// Health & Damage burst tracking
 	float m_flRecentDamage;
 	int m_iLastHealth;
+	int m_iPeakSquadStrength;
 
-	// rifle squad state (written by the coordinator each plan tick)
-	bool  m_bAtGoal;			// reached the last BeginMove goal
-	bool  m_bRifleMover;		// "aft" buddy: this man moves this bound
-	int   m_iRifleIdx;			// index in the maneuver element (-1 = not in it)
-	int   m_iRifleTeam;			// fire team
-	int   m_iRifleAllIdx;		// index among all rifle-doctrine squadmates (formation slot)
-	int   m_iRifleAllCount;
-	int   m_iSectorIdx;			// S.A.F.E. sector (-1 = none)
-	int   m_iRifleRushCycle;	// bound cycle of this man's last rush (one rush per bound)
-	int   m_iAceSerial;
-	float m_flLastSeenEnemyTime;
+	// Soldat tactical state
+	float m_flSuppression;        // 0..100
+	float m_flConcealUntil;       // suppression pin hold
+	float m_flLKPWatchUntil;      // LKP hold timer
+	float m_flNextReactionFireAt; // 0.08s snap reaction when target re-peeks
+	float m_flNextThreatBalanceCheck;
+	float m_flFallbackActiveUntil;
+	int m_iConsecutivePeeksSameSpot;
+	bool m_bWasSeeingEnemy;
+	bool m_bArmorSupportActive;
+	float m_flLastTankHealthPct;
+	EHANDLE m_hSupportTank;
+
+	// Soldat cover-duck & high-low firing line state
+	bool m_bHighLowKneeling;
+	bool m_bHighLowJustReleased;
+	float m_flHighLowHoldUntil;
+	float m_flSoldatDuckUntil;
+
+	// Citizen (Rebel & Refugee) state
+	float m_flBaseMorale;         // 0..100
+	float m_flEffectiveMorale;
+	float m_flStartleUntil;
+	float m_flFixationUntil;
+	float m_flRoutUntil;
+	EHANDLE m_hFixatedEnemy;
+	bool m_bFirstContactTriggered;
+	int m_iLastBurstSize;
+
+	// Overwatch state
+	int m_iOverwatchSlot;         // 0=alpha, 1=bravo
+	float m_flNextAltFireCheck;
+
+	// IRG Guerrilla state
+	bool m_bIrgAmbushReady;
+	bool m_bIrgIsDiversion;
+	float m_flIrgAmbushStartedAt;
+	float m_flIrgNextShiftAt;
+	float m_flIrgLastFlankSide;
+	float m_flIrgSurpriseBonusUntil;
+	int m_iIrgBurstsFromAngle;
+
+	// USMC Fireteam state
+	bool m_bUsmcIsBaseOfFire;
+	float m_flUsmcNextBoundAt;
+	float m_flUsmcNextGrenadeCheckAt;
+	float m_flUsmcLastFlankSide;
+	int m_iUsmcBurstsFromPos;
 };
 
 #endif // AI_TACTICS_H

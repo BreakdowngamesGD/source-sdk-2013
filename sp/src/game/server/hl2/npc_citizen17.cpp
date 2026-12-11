@@ -672,6 +672,129 @@ void CNPC_Citizen::PrecacheAllOfType(CitizenType_t type)
 }
 
 //-----------------------------------------------------------------------------
+// Asymmetric Combat Doctrine Helpers (Armed-Only & SF_NPC_USE_VANILLA_TACTICS gated)
+//-----------------------------------------------------------------------------
+static TacticsDoctrine_t ResolveCitizenInstanceDoctrine(CNPC_Citizen* pCit)
+{
+	if (!pCit || pCit->HasSpawnFlags(SF_NPC_USE_VANILLA_TACTICS))
+		return TACTICS_DOCTRINE_NONE;
+
+#ifdef EZ2
+	if (pCit->IsSurrendered())
+		return TACTICS_DOCTRINE_NONE;
+#endif
+
+	if (pCit->GetActiveWeapon() == NULL)
+		return TACTICS_DOCTRINE_NONE;
+
+	// Primary group detection from model path (group01/02 vs group03/04/05+)
+	TacticsDoctrine_t doc = ResolveCitizenDoctrine(pCit);
+	if (doc == TACTICS_DOCTRINE_REBEL)
+		return TACTICS_DOCTRINE_REBEL;
+
+	// Fallback if model uses a custom non-group path: classify by CitizenType
+#ifdef MAPBASE
+	int ctype = pCit->GetCitizenType();
+#elif defined(EZ2)
+	int ctype = (int)pCit->GetCitiznType();
+#else
+	int ctype = CT_DEFAULT;
+#endif
+	if (ctype == CT_REBEL || ctype == CT_BRUTE || ctype == CT_LONGFALL ||
+		ctype == CT_ARCTIC || ctype == CT_UNIQUE || ctype == CT_ARBEIT_SEC)
+	{
+		return TACTICS_DOCTRINE_REBEL;
+	}
+
+	return TACTICS_DOCTRINE_REFUGEE;
+}
+
+bool CNPC_Citizen::UsesCustomTactics() const
+{
+	CNPC_Citizen* pMutable = const_cast<CNPC_Citizen*>(this);
+	return ResolveCitizenInstanceDoctrine(pMutable) != TACTICS_DOCTRINE_NONE;
+}
+
+void CNPC_Citizen::Weapon_Drop(CBaseCombatWeapon* pWeapon, const Vector* pvecTarget, const Vector* pVelocity)
+{
+	BaseClass::Weapon_Drop(pWeapon, pvecTarget, pVelocity);
+
+	m_Tactics.OnWeaponChanged(GetActiveWeapon());
+	m_Tactics.SetDoctrine(ResolveCitizenInstanceDoctrine(this));
+}
+
+Vector CNPC_Citizen::GetAttackSpread(CBaseCombatWeapon* pWeapon, CBaseEntity* pTarget)
+{
+	Vector vecSpread = BaseClass::GetAttackSpread(pWeapon, pTarget);
+
+	if (UsesCustomTactics() && m_Tactics.ShouldUsePanicSpread())
+	{
+		return VECTOR_CONE_15DEGREES;
+	}
+
+	return vecSpread;
+}
+
+int CNPC_Citizen::TranslateTacticalActionToSchedule(TacticalAction_t action)
+{
+	CBaseCombatWeapon* pWeapon = GetActiveWeapon();
+	const bool bMelee = IsMeleeWeaponEntity(pWeapon);
+
+	switch (action)
+	{
+	case TACTIC_ACT_MOVE_RUN:
+	case TACTIC_ACT_MOVE_AIM:
+	case TACTIC_ACT_WALK_AIM:
+	case TACTIC_ACT_FLANK_STEALTH:
+		return SCHED_CITIZEN_TACTICS_MOVE;
+
+	case TACTIC_ACT_FALLBACK:
+	case TACTIC_ACT_FADE_REPOSITION:
+		return SCHED_CITIZEN_TACTICS_FALLBACK;
+
+	case TACTIC_ACT_HOLD_LKP:
+	case TACTIC_ACT_MELEE_AMBUSH_WAIT:
+	case TACTIC_ACT_AMBUSH_HOLD:
+		return SCHED_CITIZEN_TACTICS_AMBUSH_WAIT;
+
+	case TACTIC_ACT_MELEE_STRIKE:
+	case TACTIC_ACT_CHASE:
+		if (HasCondition(COND_CAN_MELEE_ATTACK1))
+			return SCHED_MELEE_ATTACK1;
+		return SCHED_CHASE_ENEMY;
+
+	case TACTIC_ACT_FIRE_BURST:
+		if (bMelee)
+			return SCHED_NONE;
+		if (HasCondition(COND_CAN_RANGE_ATTACK1))
+			return TranslateSchedule(SCHED_RANGE_ATTACK1);
+		return SCHED_NONE;
+
+	case TACTIC_ACT_HIDE_CROUCH:
+		DesireCrouch();
+		return SCHED_TAKE_COVER_FROM_ENEMY;
+
+	case TACTIC_ACT_RELOAD_COVER:
+		if (bMelee)
+			return SCHED_NONE;
+		return SCHED_HIDE_AND_RELOAD;
+
+	case TACTIC_ACT_FLUSH_GRENADE:
+		if (bMelee)
+			return SCHED_NONE;
+		if (HasCondition(COND_CAN_RANGE_ATTACK2))
+			return SCHED_RANGE_ATTACK2;
+		return SCHED_NONE;
+
+	case TACTIC_ACT_ROUT:
+		return SCHED_CITIZEN_TACTICS_ROUT;
+
+	default:
+		return SCHED_NONE;
+	}
+}
+
+//-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 void CNPC_Citizen::Spawn()
 {
@@ -788,6 +911,8 @@ void CNPC_Citizen::Spawn()
 #endif
 	NPCInit();
 
+	m_Tactics.Init(this, TACTICAL_ROLE_ASSAULT, ResolveCitizenInstanceDoctrine(this));
+
 	SetUse(&CNPC_Citizen::CommanderUse);
 	Assert(!ShouldAutosquad() || !IsInPlayerSquad());
 
@@ -874,6 +999,8 @@ void CNPC_Citizen::PostNPCInit()
 			m_FollowBehavior.SetParameters(AIF_SIMPLE);
 		}
 	}
+
+	m_Tactics.SetDoctrine(ResolveCitizenInstanceDoctrine(this));
 
 	BaseClass::PostNPCInit();
 }
@@ -1183,6 +1310,8 @@ void CNPC_Citizen::OnRestore()
 	{
 		CreateEntityByName(COMMAND_POINT_CLASSNAME);
 	}
+
+	m_Tactics.Init(this, TACTICAL_ROLE_ASSAULT, ResolveCitizenInstanceDoctrine(this));
 }
 
 //-----------------------------------------------------------------------------
@@ -1311,6 +1440,14 @@ void CNPC_Citizen::GatherWillpowerConditions()
 {
 	if (m_bWillpowerDisabled || m_NPCState != NPC_STATE_COMBAT)
 		return;
+
+	if (UsesCustomTactics())
+	{
+		ClearCondition(COND_CIT_WILLPOWER_VERY_LOW);
+		ClearCondition(COND_CIT_WILLPOWER_LOW);
+		ClearCondition(COND_CIT_WILLPOWER_HIGH);
+		return;
+	}
 
 	CBaseCombatWeapon* pWeapon = GetActiveWeapon();
 	if (pWeapon == NULL) // Unarmed citizens do not use willpower
@@ -1615,6 +1752,23 @@ void CNPC_Citizen::GatherConditions()
 #ifdef EZ
 	GatherWillpowerConditions();
 #endif
+	if (UsesCustomTactics())
+	{
+		if (HasCondition(COND_HEAR_BULLET_IMPACT))
+		{
+			if (CSound* pBulletSound = GetBestSound(SOUND_BULLET_IMPACT))
+			{
+				m_Tactics.OnBulletWhiz(pBulletSound->GetSoundReactOrigin());
+			}
+		}
+		if (HasCondition(COND_HEAR_DANGER))
+		{
+			if (CSound* pDangerSound = GetBestSound(SOUND_DANGER))
+			{
+				m_Tactics.OnDangerSound(pDangerSound->GetSoundReactOrigin());
+			}
+		}
+	}
 	if (IsInPlayerSquad() && hl2_episodic.GetBool())
 	{
 		// Leave the player squad if someone has made me neutral to player.
@@ -1740,6 +1894,31 @@ void CNPC_Citizen::PredictPlayerPush()
 void CNPC_Citizen::PrescheduleThink()
 {
 	BaseClass::PrescheduleThink();
+
+	TacticsDoctrine_t desiredDoctrine = ResolveCitizenInstanceDoctrine(this);
+	if (desiredDoctrine != m_Tactics.GetDoctrine())
+	{
+		m_Tactics.OnWeaponChanged(GetActiveWeapon());
+		m_Tactics.SetDoctrine(desiredDoctrine);
+	}
+
+	m_Tactics.Update();
+
+	if (UsesCustomTactics())
+	{
+		if (GetEnemy())
+		{
+			m_Tactics.OnEnemyTelemetry(GetEnemy(), GetEnemyLKP());
+		}
+
+		CBaseCombatWeapon* pWep = GetActiveWeapon();
+		if (pWep && !IsCurSchedule(SCHED_RANGE_ATTACK1) && !IsMeleeWeaponEntity(pWep) &&
+			!pWep->ClassMatches("weapon_rpg*") && pWep->GetMaxBurst() > 2)
+		{
+			int iBurst = m_Tactics.GetTacticalBurstOverride(pWep->GetMaxBurst());
+			GetShotRegulator()->SetBurstShotCountRange(iBurst, iBurst);
+		}
+	}
 
 	UpdatePlayerSquad();
 	UpdateFollowCommandPoint();
@@ -2267,6 +2446,14 @@ int CNPC_Citizen::SelectScheduleCombat()
 	if (schedule != SCHED_NONE)
 		return schedule;
 
+	if (UsesCustomTactics() && !HasCondition(COND_NO_PRIMARY_AMMO) &&
+		(!GetActiveWeapon() || !GetActiveWeapon()->ClassMatches("weapon_rpg*")))
+	{
+		int nTacticsSched = TranslateTacticalActionToSchedule(m_Tactics.EvaluateTacticalAction());
+		if (nTacticsSched != SCHED_NONE)
+			return nTacticsSched;
+	}
+
 	return BaseClass::SelectScheduleCombat();
 }
 
@@ -2287,7 +2474,7 @@ bool CNPC_Citizen::ShouldDeferToFollowBehavior()
 int CNPC_Citizen::TranslateSchedule(int scheduleType)
 {
 #ifdef EZ
-	if (!m_bWillpowerDisabled && ai_willpower_translate_schedules.GetBool()) {
+	if (!UsesCustomTactics() && !m_bWillpowerDisabled && ai_willpower_translate_schedules.GetBool()) {
 		int willpowerSchedule = TranslateWillpowerSchedule(scheduleType);
 		if (willpowerSchedule != SCHED_NONE) {
 			if (ai_debug_willpower.GetBool())
@@ -2325,7 +2512,7 @@ int CNPC_Citizen::TranslateSchedule(int scheduleType)
 		}
 
 		// Per Breadman's changes to ai_basenpc_schedule, fire at where you think the enemy will be instead of advancing
-		if (!HasCondition(COND_SEE_ENEMY) && !HasCondition(COND_TOO_CLOSE_TO_ATTACK)) // We don't want this to use Attack squad slots because it could 'steal' a slot from a squadmate who might need it. 
+		if (!UsesCustomTactics() && !HasCondition(COND_SEE_ENEMY) && !HasCondition(COND_TOO_CLOSE_TO_ATTACK)) // We don't want this to use Attack squad slots because it could 'steal' a slot from a squadmate who might need it. 
 		{
 			int suppressingFireSchedule = TranslateSuppressingFireSchedule(scheduleType);
 			if (suppressingFireSchedule != scheduleType)
@@ -2990,6 +3177,52 @@ void CNPC_Citizen::StartTask(const Task_t * pTask)
 	break;
 #endif
 
+	case TASK_RANGE_ATTACK1:
+		if (UsesCustomTactics() && GetActiveWeapon())
+		{
+			m_Tactics.OnFiredBurst();
+		}
+		BaseClass::StartTask(pTask);
+		break;
+
+	case TASK_CIT_TACTICS_SET_GOAL:
+		if (!m_Tactics.ApplyTacticalMoveGoal())
+		{
+			TaskFail(FAIL_NO_ROUTE);
+		}
+		else
+		{
+			TaskComplete();
+		}
+		break;
+
+	case TASK_CIT_TACTICS_ARRIVE:
+		if (m_Tactics.ShouldCrouchOnArrival())
+		{
+			DesireCrouch();
+			Crouch();
+		}
+		else
+		{
+			DesireStand();
+			Stand();
+		}
+		TaskComplete();
+		break;
+
+	case TASK_CIT_TACTICS_FACE_TARGET:
+	{
+		Vector vecFace = m_Tactics.GetFaceTarget();
+		if (vecFace == vec3_origin && GetEnemy())
+			vecFace = GetEnemyLKP();
+
+		if (vecFace != vec3_origin)
+			GetMotor()->SetIdealYawToTarget(vecFace);
+		else
+			TaskComplete();
+		break;
+	}
+
 	default:
 		BaseClass::StartTask(pTask);
 		break;
@@ -3230,6 +3463,26 @@ void CNPC_Citizen::RunTask(const Task_t * pTask)
 		break;
 	}
 #endif
+	case TASK_CIT_TACTICS_FACE_TARGET:
+	{
+		Vector vecFace = m_Tactics.GetFaceTarget();
+		if (vecFace == vec3_origin && GetEnemy())
+			vecFace = GetEnemyLKP();
+
+		if (vecFace == vec3_origin)
+		{
+			TaskComplete();
+			break;
+		}
+
+		GetMotor()->SetIdealYawToTargetAndUpdate(vecFace, AI_KEEP_YAW_SPEED);
+		if (FacingIdeal())
+		{
+			TaskComplete();
+		}
+		break;
+	}
+
 	default:
 		BaseClass::RunTask(pTask);
 		break;
@@ -3466,6 +3719,22 @@ void CNPC_Citizen::TraceAttack(const CTakeDamageInfo & info, const Vector & vecD
 //-----------------------------------------------------------------------------
 void CNPC_Citizen::Event_Killed(const CTakeDamageInfo & info)
 {
+	m_Tactics.OnKilled();
+	if (GetSquad())
+	{
+		AISquadIter_t iter;
+		for (CAI_BaseNPC* pMate = GetSquad()->GetFirstMember(&iter); pMate; pMate = GetSquad()->GetNextMember(&iter))
+		{
+			if (pMate == this || !pMate->IsAlive())
+				continue;
+			CNPC_Citizen* pCitMate = dynamic_cast<CNPC_Citizen*>(pMate);
+			if (pCitMate && pCitMate->UsesCustomTactics())
+			{
+				pCitMate->m_Tactics.OnFriendlyKilled(this);
+			}
+		}
+	}
+
 	if (m_Type == CT_BRUTE && GetBodygroup(BRUTE_MASK_BODYGROUP) != 1)
 	{
 		// Make the mask fly off under high damage
@@ -4034,9 +4303,9 @@ void CNPC_Citizen::OnEndMoveAndShoot()
 #ifdef EZ
 	// Don't vacate strategy slot if that slot is 'advance'
 	if (m_iMySquadSlot == SQUAD_SLOT_CITIZEN_ADVANCE)
-		return
+		return;
 #endif
-		VacateStrategySlot();
+	VacateStrategySlot();
 }
 
 
@@ -4160,6 +4429,9 @@ void CNPC_Citizen::OnChangeActiveWeapon(CBaseCombatWeapon * pOldWeapon, CBaseCom
 		GetShotRegulator()->SetParameters(pNewWeapon->GetMinBurst(), pNewWeapon->GetMaxBurst(), pNewWeapon->GetMinRestTime(), pNewWeapon->GetMaxRestTime());
 	}
 	BaseClass::OnChangeActiveWeapon(pOldWeapon, pNewWeapon);
+
+	m_Tactics.OnWeaponChanged(GetActiveWeapon());
+	m_Tactics.SetDoctrine(ResolveCitizenInstanceDoctrine(this));
 }
 
 //-----------------------------------------------------------------------------
@@ -4310,6 +4582,11 @@ int CNPC_Citizen::OnTakeDamage_Alive(const CTakeDamageInfo & info)
 				}
 			}
 		}
+	}
+
+	if (UsesCustomTactics())
+	{
+		m_Tactics.OnTakeDamage(newInfo);
 	}
 
 	return BaseClass::OnTakeDamage_Alive(newInfo);
@@ -6171,6 +6448,8 @@ void CNPC_Citizen::InputStopPatrolling(inputdata_t & inputdata)
 void CNPC_Citizen::OnGivenWeapon(CBaseCombatWeapon * pNewWeapon)
 {
 	FixupMattWeapon();
+	m_Tactics.OnWeaponChanged(GetActiveWeapon());
+	m_Tactics.SetDoctrine(ResolveCitizenInstanceDoctrine(this));
 }
 
 //------------------------------------------------------------------------------
@@ -6541,6 +6820,9 @@ DECLARE_TASK(TASK_CIT_HEAL_TOSS)
 DECLARE_TASK(TASK_CIT_DIE_INSTANTLY)
 DECLARE_TASK(TASK_CIT_PAINT_SUPPRESSION_TARGET)
 #endif
+DECLARE_TASK(TASK_CIT_TACTICS_SET_GOAL)
+DECLARE_TASK(TASK_CIT_TACTICS_ARRIVE)
+DECLARE_TASK(TASK_CIT_TACTICS_FACE_TARGET)
 
 DECLARE_ACTIVITY(ACT_CIT_HANDSUP)
 DECLARE_ACTIVITY(ACT_CIT_BLINDED)
@@ -6800,6 +7082,93 @@ DEFINE_SCHEDULE
 	"	Interrupts"
 );
 #endif
+
+//=========================================================
+// > SCHED_CITIZEN_TACTICS_MOVE
+//=========================================================
+DEFINE_SCHEDULE
+(
+	SCHED_CITIZEN_TACTICS_MOVE,
+
+	"	Tasks"
+	"		TASK_STOP_MOVING			0"
+	"		TASK_CIT_TACTICS_SET_GOAL	0"
+	"		TASK_WAIT_FOR_MOVEMENT		0"
+	"		TASK_CIT_TACTICS_ARRIVE		0"
+	"		TASK_CIT_TACTICS_FACE_TARGET	0"
+	""
+	"	Interrupts"
+	"		COND_NEW_ENEMY"
+	"		COND_ENEMY_DEAD"
+	"		COND_CAN_MELEE_ATTACK1"
+	"		COND_HEAR_DANGER"
+	"		COND_HEAVY_DAMAGE"
+	"		COND_NO_PRIMARY_AMMO"
+);
+
+//=========================================================
+// > SCHED_CITIZEN_TACTICS_FALLBACK
+//=========================================================
+DEFINE_SCHEDULE
+(
+	SCHED_CITIZEN_TACTICS_FALLBACK,
+
+	"	Tasks"
+	"		TASK_STOP_MOVING			0"
+	"		TASK_CIT_TACTICS_SET_GOAL	0"
+	"		TASK_WAIT_FOR_MOVEMENT		0"
+	"		TASK_CIT_TACTICS_ARRIVE		0"
+	"		TASK_CIT_TACTICS_FACE_TARGET	0"
+	""
+	"	Interrupts"
+	"		COND_CAN_MELEE_ATTACK1"
+	"		COND_HEAR_DANGER"
+);
+
+//=========================================================
+// > SCHED_CITIZEN_TACTICS_AMBUSH_WAIT
+//=========================================================
+DEFINE_SCHEDULE
+(
+	SCHED_CITIZEN_TACTICS_AMBUSH_WAIT,
+
+	"	Tasks"
+	"		TASK_STOP_MOVING			0"
+	"		TASK_CIT_TACTICS_ARRIVE		0"
+	"		TASK_CIT_TACTICS_FACE_TARGET	0"
+	"		TASK_WAIT					0.8"
+	""
+	"	Interrupts"
+	"		COND_NEW_ENEMY"
+	"		COND_SEE_ENEMY"
+	"		COND_CAN_RANGE_ATTACK1"
+	"		COND_CAN_MELEE_ATTACK1"
+	"		COND_LIGHT_DAMAGE"
+	"		COND_HEAVY_DAMAGE"
+	"		COND_HEAR_DANGER"
+	"		COND_HEAR_BULLET_IMPACT"
+	"		COND_ENEMY_DEAD"
+);
+
+//=========================================================
+// > SCHED_CITIZEN_TACTICS_ROUT
+//=========================================================
+DEFINE_SCHEDULE
+(
+	SCHED_CITIZEN_TACTICS_ROUT,
+
+	"	Tasks"
+	"		TASK_STOP_MOVING			0"
+	"		TASK_CIT_TACTICS_SET_GOAL	0"
+	"		TASK_WAIT_FOR_MOVEMENT		0"
+	"		TASK_CIT_TACTICS_ARRIVE		0"
+	"		TASK_WAIT					1.2"
+	""
+	"	Interrupts"
+	"		COND_CAN_MELEE_ATTACK1"
+	"		COND_HEAR_DANGER"
+);
+
 AI_END_CUSTOM_NPC()
 
 

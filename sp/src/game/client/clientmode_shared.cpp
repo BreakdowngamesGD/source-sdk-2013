@@ -38,6 +38,8 @@
 #include "ienginevgui.h"
 #include "viewpostprocess.h"
 #include "sourcevr/isourcevirtualreality.h"
+#include "spawnmenu/spawnmenu_panel.h"
+#include "spawnmenu/spawnicon_baker.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
 #endif
@@ -383,6 +385,8 @@ void ClientModeShared::Init()
 #endif
 #endif
 
+	SpawnMenu_Init();
+
 	m_CursorNone = vgui::dc_none;
 
 	HOOK_MESSAGE( VGUIMenu );
@@ -407,6 +411,7 @@ void ClientModeShared::VGui_Shutdown()
 //-----------------------------------------------------------------------------
 void ClientModeShared::Shutdown()
 {
+	SpawnMenu_Shutdown();
 }
 
 //-----------------------------------------------------------------------------
@@ -591,6 +596,7 @@ void ClientModeShared::PostRender()
 {
 	// Let the particle manager simulate things that haven't been simulated.
 	ParticleMgr()->PostRender();
+	SpawnIconBaker().ProcessQueue(); // bakes up to gm_spawnicon_bakes_per_frame icons per frame
 }
 
 void ClientModeShared::PostRenderVGui()
@@ -870,6 +876,8 @@ void ClientModeShared::StartMessageMode( int iMessageModeType )
 void ClientModeShared::LevelInit( const char *newmap )
 {
 	m_pViewport->GetAnimationController()->StartAnimationSequence("LevelInit");
+
+	SpawnMenu_OnLevelInit();
 
 	// Tell the Chat Interface
 	if ( m_pChatElement )

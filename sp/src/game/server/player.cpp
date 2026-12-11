@@ -24,6 +24,7 @@
 #include "ai_basenpc.h"
 #include "ai_network.h"
 #include "ai_node.h"
+#include "spawnmenu/spawnmenu_server.h"
 #include "ai_networkmanager.h"
 #include "ammodef.h"
 #include "mathlib/mathlib.h"
@@ -7109,6 +7110,11 @@ bool CBasePlayer::ClientCommand( const CCommand &args )
 		}
 		return true;
 	}
+	else if (SpawnMenu_HandleClientCommand(this, args))
+	{
+		return true;
+	}
+
 
 	return false;
 }

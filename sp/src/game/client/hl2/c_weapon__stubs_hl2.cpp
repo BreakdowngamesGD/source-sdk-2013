@@ -8,6 +8,7 @@
 #include "c_weapon__stubs.h"
 #include "basehlcombatweapon_shared.h"
 #include "c_basehlcombatweapon.h"
+#include "hlz/c_insurgency_weapons.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "client_class.h"
@@ -71,6 +72,5 @@ STUB_WEAPON_CLASS( weapon_arbeit_clipboard, WeaponArbeitClipboard, C_WeaponCitiz
 
 STUB_WEAPON_CLASS( weapon_flechette_shotgun, WeaponFlechetteShotgun, C_BaseHLCombatWeapon );
 STUB_WEAPON_CLASS( weapon_stasis_grenade, WeaponStasisGrenade, C_BaseHLCombatWeapon );
+
 #endif
-
-

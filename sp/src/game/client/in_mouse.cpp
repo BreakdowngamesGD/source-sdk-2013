@@ -314,8 +314,8 @@ void CInput::GetWindowCenter( int&x, int& y )
 	int w, h;
 	engine->GetScreenSize( w, h );
 
-	x = w >> 1;
-	y = h >> 1;
+x = w >> 1;
+y = h >> 1;
 }
 
 //-----------------------------------------------------------------------------
@@ -571,32 +571,44 @@ void CInput::ApplyMouse( QAngle& viewangles, CUserCmd *cmd, float mouse_x, float
 //-----------------------------------------------------------------------------
 // Purpose: AccumulateMouse
 //-----------------------------------------------------------------------------
-void CInput::AccumulateMouse( void )
+void CInput::AccumulateMouse(void)
 {
-	if( !cl_mouseenable.GetBool() )
+	if (!cl_mouseenable.GetBool())
 	{
 		return;
 	}
 
-	if( !cl_mouselook.GetBool() )
+	if (!cl_mouselook.GetBool())
 	{
 		return;
 	}
 
-	if ( m_rawinput.GetBool() )
+	if (m_rawinput.GetBool())
 	{
 		return;
+	}
+
+	// DEBUG: Check cursor state
+	static float nextDebugTime = 0;
+	if (gpGlobals->curtime >= nextDebugTime)
+	{
+		Msg("MOUSE DEBUG: IsCursorVisible=%d, IsCursorLocked=%d, m_fMouseActive=%d\n",
+			vgui::surface()->IsCursorVisible(),
+			vgui::surface()->IsCursorLocked(),
+			m_fMouseActive);
+		nextDebugTime = gpGlobals->curtime + 1.0f;
 	}
 
 	int w, h;
-	engine->GetScreenSize( w, h );
+	engine->GetScreenSize(w, h);
+	// ... rest of function
 
 	// x,y = screen center
 	int x = w >> 1;	x;
 	int y = h >> 1;	y;
 
 	//only accumulate mouse if we are not moving the camera with the mouse
-	if ( !m_fCameraInterceptingMouse && vgui::surface()->IsCursorLocked() )
+	if (!m_fCameraInterceptingMouse && !vgui::surface()->IsCursorVisible())
 	{
 		//Assert( !vgui::surface()->IsCursorVisible() );
 		// By design, we follow the old mouse path even when using SDL for Windows, to retain old mouse behavior.
@@ -607,10 +619,10 @@ void CInput::AccumulateMouse( void )
 
 		m_flAccumulatedMouseXMovement += current_posx - x;
 		m_flAccumulatedMouseYMovement += current_posy - y;
-		
+
 #elif defined( USE_SDL )
 		int dx, dy;
-		engine->GetMouseDelta( dx, dy );
+		engine->GetMouseDelta(dx, dy);
 		m_flAccumulatedMouseXMovement += dx;
 		m_flAccumulatedMouseYMovement += dy;
 #else
@@ -619,14 +631,14 @@ void CInput::AccumulateMouse( void )
 		// force the mouse to the center, so there's room to move
 		ResetMouse();
 	}
-	else if ( m_fMouseActive )
+	else if (m_fMouseActive)
 	{
 		// Clamp
 		int ox, oy;
-		GetMousePos( ox, oy );
-		ox = clamp( ox, 0, w - 1 );
-		oy = clamp( oy, 0, h - 1 );
-		SetMousePos( ox, oy );
+		GetMousePos(ox, oy);
+		ox = clamp(ox, 0, w - 1);
+		oy = clamp(oy, 0, h - 1);
+		SetMousePos(ox, oy);
 	}
 
 
@@ -673,8 +685,7 @@ void CInput::MouseMove( CUserCmd *cmd )
 
 	//jjb - this disables normal mouse control if the user is trying to 
 	//      move the camera, or if the mouse cursor is visible 
-	if ( !m_fCameraInterceptingMouse && 
-		 !vgui::surface()->IsCursorVisible() )
+	if (!m_fCameraInterceptingMouse && !vgui::surface()->IsCursorVisible())
 	{
 		// Sample mouse one more time
 		AccumulateMouse();

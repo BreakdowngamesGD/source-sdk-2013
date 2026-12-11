@@ -13,8 +13,8 @@ $Configuration
 {
 	$Compiler
 	{
-	$AdditionalIncludeDirectories	"$BASE;$SRCDIR\game\shared\hl2;$SRCDIR\game\shared\episodic;$SRCDIR\game\shared\rvb;.\hl2;.\episodic;.\ez1;.\ez2;.\rvb;$SRCDIR\thirdparty\recastnavigation\Recast\Include;$SRCDIR\thirdparty\recastnavigation\Detour\Include;$SRCDIR\thirdparty\recastnavigation\DetourCrowd\Include;$SRCDIR\thirdparty\recastnavigation\DetourTileCache\Include;$SRCDIR\thirdparty\recastnavigation\DebugUtils\Include"
-	$PreprocessorDefinitions		"$BASE;HL2_DLL;HL2_EPISODIC;EZ;EZ2;COMPANION_MELEE_ATTACK;HE_APC;GLOWS_ENABLE;USES_SAVERESTORE"
+	$AdditionalIncludeDirectories	"$BASE;$SRCDIR\game\shared\hl2;$SRCDIR\game\shared\episodic;.\hl2;.\episodic;.\ez1;.\ez2;.\hlz;$SRCDIR\thirdparty\recastnavigation\Recast\Include;$SRCDIR\thirdparty\recastnavigation\Detour\Include;$SRCDIR\thirdparty\recastnavigation\DetourCrowd\Include;$SRCDIR\thirdparty\recastnavigation\DetourTileCache\Include;$SRCDIR\thirdparty\recastnavigation\DebugUtils\Include;$SRCDIR\game\shared\mod;$SRCDIR\game\server\mod"
+	$PreprocessorDefinitions		"$BASE;HL2_DLL;HL2_EPISODIC;EZ;EZ2;COMPANION_MELEE_ATTACK;HE_APC;GLOWS_ENABLE;USES_SAVERESTORE;SPAWNMENU_HAS_FACTORY_ITERATOR "
 	$PreprocessorDefinitions		"$BASE;EZ2_DEMO" [$EZ2_DEMO]
 	$PreprocessorDefinitions		"$BASE;CSS_WEAPONS_IN_HL2"
 	$PreprocessorDefinitions		"$BASE;DT_VIRTUAL_QUERYFILTER"
@@ -25,6 +25,14 @@ $Project "Server (Entropy Zero 2)"
 {
 	$Folder	"Source Files"
 	{
+		$Folder "Modelpack System"
+		{
+			$File	"$SRCDIR\game\server\mod\npc_type_factory.cpp"
+			$File	"$SRCDIR\game\server\mod\npc_type_factory.h"
+			$File	"$SRCDIR\game\shared\mod\npc_modelpack_shared.cpp"
+			$File	"$SRCDIR\game\shared\mod\npc_modelpack_shared.h"
+		}
+
 		$Folder	"Recast Navigation"
 		{
 			$File	"$SRCDIR\thirdparty\recastnavigation\DebugUtils\Source\DebugDraw.cpp" \
@@ -67,45 +75,6 @@ $Project "Server (Entropy Zero 2)"
 				}
 			}
 		}
-		$Folder	"RVB"
-		{
-			$File	"$SRCDIR\game\shared\rvb\rvb_emergency.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_emergency.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_tracefilter.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_engineclass.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_engineclass.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_glass_data.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_glass_shared.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_glass_shared.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_shared.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_shareddefs.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_tire.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_tire.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_tune_shared.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_tune_shared.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_vehicle_configs.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_vehicle_registry.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_walkable.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_walkable.h"
-			$File	"$SRCDIR\game\shared\rvb\rvb_weapons_shared.cpp"
-			$File	"$SRCDIR\game\shared\rvb\rvb_weapons_shared.h"
-			$File	"rvb\rvb_base.cpp"
-			$File	"rvb\rvb_base.h"
-			$File	"rvb\rvb_boat.cpp"
-			$File	"rvb\rvb_boat.h"
-			$File	"rvb\rvb_heli.cpp"
-			$File	"rvb\rvb_heli.h"
-			$File	"rvb\rvb_npc.cpp"
-			$File	"rvb\rvb_npc.h"
-			$File	"rvb\rvb_seat.cpp"
-			$File	"rvb\rvb_seat.h"
-			$File	"rvb\rvb_vehicles.cpp"
-			$File	"rvb\rvb_weapons_sv.cpp"
-			$File	"rvb\rvb_weapons_sv.h"
-			$File	"rvb\rvb_wheeled.cpp"
-			$File	"rvb\rvb_wheeled.h"
-			$File	"rvb\weapon_rvb_repair.cpp"
-		}
 		$Folder	"EZ1 DLL"
 		{
 			$File	"ez1\weapon_ManhackToss.cpp"
@@ -116,6 +85,11 @@ $Project "Server (Entropy Zero 2)"
 			$File	"Human_Error\vehicle_drivable_apc.cpp"
 			$File	"Human_Error\hlss_weapon_id.h"
 		}
+		$Folder "SpawnMenu"
+		{
+			$File "spawnmenu\spawnmenu_server.cpp"
+			$File "spawnmenu\spawnmenu_server.h"
+		}
 		$Folder	"aHLZ DLL"
 		{
 			$File	"hlz\npc_combine_hla.h"
@@ -124,11 +98,27 @@ $Project "Server (Entropy Zero 2)"
 			$File	"hlz\npc_combine_ordinal.cpp"
 			$File	"hlz\npc_combine_suppressor.cpp"
 			$File	"hlz\npc_combine_wallhammer.cpp"
+			$File	"hlz\npc_t72.h"
+			$File	"hlz\npc_t72.cpp"
+			$File	"hlz\hlz_tank.h"
+			$File	"hlz\hlz_tank.cpp"
+			$File	"hlz\vehicle_m1a1.cpp"
+			$File	"hlz\vehicle_bmp2.cpp"
+			$File	"hlz\vehicle_bmp1.cpp"
+			$File	"hlz\vehicle_humvee.cpp"
+			$File	"hlz\npc_irg.h"
+			$File	"hlz\npc_irg.cpp"
+			$File	"hlz\vehicle_t72.h"
+			$File	"hlz\vehicle_t72.cpp"
 			$File	"hlz\npc_soldat.h"
 			$File	"hlz\npc_soldat.cpp"
-			$File	"hl2\physgun.cpp"
+			$File	"hlz\npc_us_soldier.h"
+			$File	"hlz\npc_us_soldier.cpp"
+			$File	"hl2\weapon_physgun.h"
+			$File	"hl2\weapon_physgun.cpp"
 			$File	"hlz\hlz_weapons.h"
 			$File	"hlz\hlz_weapons.cpp"
+			$File	"hlz\insurgency_weapons.cpp"
 			$File	"hlz\navmeshmanager.h"
 			$File	"hlz\navmeshmanager.cpp"
 			$File	"hlz\NavMeshCrowd.h"
@@ -137,8 +127,6 @@ $Project "Server (Entropy Zero 2)"
 			$File	"hlz\ai_tactics.cpp"
 			$File	"hlz\NavMeshBuilder_Full.h"
 			$File	"hlz\NavMeshBuilder_Full.cpp"
-			$File	"hlz\NavMeshBuilder_Node.h"
-			$File	"hlz\NavMeshBuilder_Node.cpp"
 			$File	"hlz\navmesh_bspextract.cpp"
 			$File	"hlz\navmesh_debugdraw.cpp"
 			$File	"hlz\NavMeshCover.h"
@@ -149,15 +137,15 @@ $Project "Server (Entropy Zero 2)"
 			$File	"hlz\navmesh_route.cpp"
 			$File	"hlz\navmesh_jumpbake.cpp"
 			$File	"hlz\prop_emplacement.cpp"
-		{
-			$Configuration
 			{
-				$Compiler
+				$Configuration
 				{
-					$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					$Compiler
+					{
+						$Create/UsePrecompiledHeader	"Not Using Precompiled Headers"
+					}
 				}
 			}
-		}
 			$File	"hlz\NavMeshBuilder_Node.h"
 			$File	"hlz\NavMeshBuilder_Node.cpp"
 			{
@@ -513,7 +501,6 @@ $Project "Server (Entropy Zero 2)"
 			$File	"hl2\func_bulletshield.cpp"
 			$File	"hl2\func_bulletshield.h"
 			$File	"episodic\npc_puppet.cpp"
-
 
 			$Folder	"unused"
 			{

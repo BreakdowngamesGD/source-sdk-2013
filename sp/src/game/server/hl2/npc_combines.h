@@ -25,6 +25,7 @@ class CNPC_CombineS : public CNPC_Combine
 public: 
 	void		Spawn( void );
 	void		Precache( void );
+	void		PostNPCInit( void );
 	void		DeathSound( const CTakeDamageInfo &info );
 	void		PrescheduleThink( void );
 	void		BuildScheduleTestBits( void );
@@ -34,6 +35,12 @@ public:
 	void		OnChangeActivity( Activity eNewActivity );
 	void		Event_Killed( const CTakeDamageInfo &info );
 	void		OnListened();
+
+	// Doctrine hooks (Overwatch by default; clone subclasses can override cleanly)
+	virtual TacticsDoctrine_t	GetDefaultTacticsDoctrine() const { return TACTICS_DOCTRINE_COMBINE_OVERWATCH; }
+	virtual TacticalRole_t		GetDefaultTacticalRole() const;
+	virtual bool				UsesCustomTactics() const;
+	virtual int					SelectCustomDoctrineSchedule( void );
 
 #ifndef MAPBASE // Moved to CAI_GrenadeUser
 	void		ClearAttackConditions( void );
