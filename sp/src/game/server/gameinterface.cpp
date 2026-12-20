@@ -41,6 +41,7 @@
 #include "physics_saverestore.h"
 #include "achievement_saverestore.h"
 #include "tier0/vprof.h"
+#include "game_mode_config.h"
 #include "effect_dispatch_data.h"
 #include "engine/IStaticPropMgr.h"
 #include "TemplateEntities.h"
@@ -679,6 +680,8 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	// init the cvar list first in case inits want to reference them
 	InitializeCvars();
+
+	InitGameModeConfig( filesystem );
 	
 	// Initialize the particle system
 	if ( !g_pParticleSystemMgr->Init( g_pParticleSystemQuery ) )

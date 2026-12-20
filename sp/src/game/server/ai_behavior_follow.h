@@ -107,7 +107,7 @@ struct AI_FollowGroup_t;
 struct AI_FollowManagerInfoHandle_t
 {
 	AI_FollowGroup_t *m_pGroup;
-	int m_hFollower;
+	intp m_hFollower;
 };
 
 //-------------------------------------
@@ -188,6 +188,7 @@ protected:
 	virtual void	BeginScheduleSelection();
 	virtual void	EndScheduleSelection();
 	
+	virtual void	UpdateOnRemove();
 	virtual void	CleanupOnDeath( CBaseEntity *pCulprit, bool bFireDeathOutput );
 
 	virtual void	Precache();

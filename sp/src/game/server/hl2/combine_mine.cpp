@@ -14,6 +14,9 @@
 #include "physics.h"
 #include "physics_saverestore.h"
 #include "combine_mine.h"
+#ifdef EZ2
+#include "game_mode_config.h"
+#endif
 #include "movevars_shared.h"
 #include "vphysics/constraints.h"
 #include "ai_hint.h"
@@ -1154,7 +1157,7 @@ bool CBounceBomb::IsFriend( CBaseEntity *pEntity )
 		classify == CLASS_COMBINE_GUNSHIP ||
 #endif
 #ifdef EZ2
-		classify == CLASS_PLAYER ||
+		( IsGameModeEZ2() && classify == CLASS_PLAYER ) ||
 		classify == CLASS_COMBINE_NEMESIS ||
 #endif
   		classify == CLASS_SCANNER )
@@ -1163,7 +1166,7 @@ bool CBounceBomb::IsFriend( CBaseEntity *pEntity )
 	}
 
 #ifdef EZ2
-	if ( HasSpawnFlags(SF_BOUNCEBOMB_HACKED) )
+	if ( IsGameModeEZ2() ? HasSpawnFlags(SF_BOUNCEBOMB_HACKED) : m_bPlacedByPlayer )
 #else
 	if( m_bPlacedByPlayer )
 #endif

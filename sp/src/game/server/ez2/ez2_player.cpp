@@ -11,6 +11,7 @@
 #include "cbase.h"
 
 #include "ez2_player.h"
+#include "game_mode_config.h"
 #include "ai_squad.h"
 #include "basegrenade_shared.h"
 #include "in_buttons.h"
@@ -141,6 +142,12 @@ END_DATADESC()
 //-----------------------------------------------------------------------------
 void CEZ2_Player::PostThink(void)
 {
+	if ( !IsGameModeEZ2() )
+	{
+		BaseClass::PostThink();
+		return;
+	}
+
 	if (m_flNextSpeechTime < gpGlobals->curtime) 
 	{
 		float flCooldown = SPEECH_AI_INTERVAL_IDLE;
@@ -492,7 +499,7 @@ CEZ2_Player::CEZ2_Player()
 	AddSightEvent( g_SightHintSurrenderedMedic );
 	AddSightEvent( g_SightIncomingSMGGrenade );
 
-	m_bUseNVG = true;
+	m_bUseNVG = IsGameModeEZ2();
 
 	if (sv_bonus_challenge.GetInt() != EZ_CHALLENGE_NONE)
 	{
@@ -513,6 +520,13 @@ CEZ2_Player::CEZ2_Player()
 //-----------------------------------------------------------------------------
 void CEZ2_Player::Spawn( void )
 {
+	if ( !IsGameModeEZ2() )
+	{
+		BaseClass::Spawn();
+		Activate();
+		return;
+	}
+
 	if (player_dummy.GetBool() && gpGlobals->eLoadType != MapLoad_Background)
 	{
 		// Must do this here because PostConstructor() is called before save/restore,

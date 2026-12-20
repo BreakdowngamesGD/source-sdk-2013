@@ -5,6 +5,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "const.h"
 #include "baseplayer_shared.h"
 #include "trains.h"
@@ -7575,11 +7576,25 @@ void CBasePlayer::CheckTrainUpdate( void )
 // Purpose: Returns whether the player should autoaim or not
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
+ConVar sv_aim_assist_kb( "sv_aim_assist_kb", "0", FCVAR_ARCHIVE, "Enable aim-assist for mouse/keyboard in hl2/hl2r modes (decoupled from skill difficulty)." );
+ConVar sv_aim_assist_gamepad( "sv_aim_assist_gamepad", "1", FCVAR_ARCHIVE, "Enable aim-assist for gamepad in hl2/hl2r modes (decoupled from skill difficulty)." );
+ConVar sv_aim_assist_vehicle( "sv_aim_assist_vehicle", "1", FCVAR_ARCHIVE, "Enable enhanced vehicle gun aim-assist in hl2/hl2r modes." );
+
 bool CBasePlayer::ShouldAutoaim( void )
 {
 	// cannot be in multiplayer
 	if ( gpGlobals->maxClients > 1 )
 		return false;
+
+	if ( IsGameModeHL2() || IsGameModeHL2R() )
+	{
+		if ( IsInAVehicle() && sv_aim_assist_vehicle.GetBool() )
+			return true;
+
+		static ConVarRef s_joystick( "joystick" );
+		bool bUsingGamepad = s_joystick.IsValid() && s_joystick.GetBool();
+		return bUsingGamepad ? sv_aim_assist_gamepad.GetBool() : sv_aim_assist_kb.GetBool();
+	}
 
 	// autoaiming is only for easy and medium skill
 	return ( IsX360() || !g_pGameRules->IsSkillLevel(SKILL_HARD) );
@@ -7660,7 +7675,7 @@ void CBasePlayer::GetAutoaimVector( autoaim_params_t &params )
 
 	Vector	forward;
 
-	if( IsInAVehicle() && g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE )
+	if( IsInAVehicle() && ( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE || ( ( IsGameModeHL2() || IsGameModeHL2R() ) && sv_aim_assist_vehicle.GetBool() ) ) )
 	{
 		m_vecAutoAim = angles;
 		AngleVectors( EyeAngles() + m_vecAutoAim, &forward );

@@ -14,6 +14,7 @@
 #include "datacache/imdlcache.h"
 #include "bone_setup.h"
 #include "physics_prop_ragdoll.h"
+#include "game_mode_config.h"
 #include "KeyValues.h"
 #include "props.h"
 #include "RagdollBoogie.h"
@@ -477,7 +478,10 @@ CRagdollProp::~CRagdollProp( void )
 void CRagdollProp::Precache( void )
 {
 #ifdef EZ
-	PrecacheParticleSystem( "hgib" );
+	if ( !IsGameModeHL2() )
+	{
+		PrecacheParticleSystem( "hgib" );
+	}
 #endif
 	PrecacheModel( STRING( GetModelName() ) );
 	BaseClass::Precache();
@@ -1132,7 +1136,10 @@ int	CRagdollProp::OnTakeDamage( const CTakeDamageInfo &info )
 				CGib::SpawnHeadGib( this );
 				CGib::SpawnRandomGibs( this, 4, GIB_HUMAN );	// throw some human gibs.
 																// Explode dramatically
-				DispatchParticleEffect( "hgib", WorldSpaceCenter(), GetAbsAngles() );
+				if ( !IsGameModeHL2() )
+				{
+					DispatchParticleEffect( "hgib", WorldSpaceCenter(), GetAbsAngles() );
+				}
 			}
 			else
 			{

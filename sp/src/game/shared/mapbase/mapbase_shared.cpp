@@ -7,6 +7,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 
 #include "tier0/icommandline.h"
 #include "tier1/mapbase_con_groups.h"
@@ -312,11 +313,14 @@ public:
 
 		RefreshMapName();
 
-		// Shared Mapbase scripts to avoid overwriting mod files
-		g_pVGuiLocalize->AddFile( "resource/mapbase_%language%.txt" );
+		// Shared Mapbase scripts to avoid overwriting mod files (skip in strict vanilla hl2 mode)
+		if ( !IsGameModeHL2() )
+		{
+			g_pVGuiLocalize->AddFile( "resource/mapbase_%language%.txt" );
 #ifdef CLIENT_DLL
-		PanelMetaClassMgr()->LoadMetaClassDefinitionFile( "scripts/vgui_screens_mapbase.txt" );
+			PanelMetaClassMgr()->LoadMetaClassDefinitionFile( "scripts/vgui_screens_mapbase.txt" );
 #endif
+		}
 	}
 
 	virtual void OnRestore()

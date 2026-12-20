@@ -405,7 +405,7 @@ public:
 	void BeginTranslucentDetailRendering( );
 
 	// Method of ISpatialLeafEnumerator
-	bool EnumerateLeaf( int leaf, int context );
+	bool EnumerateLeaf( int leaf, intp context );
 
 	DetailPropLightstylesLump_t& DetailLighting( int i ) { return m_DetailLighting[i]; }
 	DetailPropSpriteDict_t& DetailSpriteDict( int i ) { return m_DetailSpriteDict[i]; }
@@ -2224,10 +2224,13 @@ int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData
 			vecPos0 += vecDy;
 			pQuadBufferOut->m_Coords[3] = vecPos0;
 
-			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_pSpriteDefs[0] ) );
-			*( (fltx4 *) ( & ( pQuadBufferOut->m_pSpriteDefs[0] ) ) ) = fetch4;
+			// Copy all 4 sprite def pointers (16 bytes on x86, 32 bytes on x64)
+			for ( int nPtr = 0; nPtr < 4; nPtr++ )
+			{
+				pQuadBufferOut->m_pSpriteDefs[nPtr] = pSprites->m_pSpriteDefs[nPtr];
+			}
 
-			fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
+			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
 			*( (fltx4 *) ( & ( pQuadBufferOut->m_RGBColor[0][0] ) ) ) = fetch4;
 
 			//!! bug!! store distance
@@ -2352,6 +2355,42 @@ void CDetailObjectSystem::RenderFastSprites( const Vector &viewOrigin, const Vec
 
 					FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 
+#ifdef _WIN64
+					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( &pquad->m_Alpha[nSubIdx] );
+
+					uint8 color[4];
+					color[0] = pquad->m_RGBColor[nSubIdx][0];
+					color[1] = pquad->m_RGBColor[nSubIdx][1];
+					color[2] = pquad->m_RGBColor[nSubIdx][2];
+					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
+
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
+					if ( !pDict )
+					{
+						pDraw++;
+						continue;
+					}
+
+					meshBuilder.Position3f( pquad->m_flX0[nSubIdx], pquad->m_flY0[nSubIdx], pquad->m_flZ0[nSubIdx] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
+					meshBuilder.AdvanceVertex();
+
+					meshBuilder.Position3f( pquad->m_flX1[nSubIdx], pquad->m_flY1[nSubIdx], pquad->m_flZ1[nSubIdx] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
+					meshBuilder.AdvanceVertex();
+
+					meshBuilder.Position3f( pquad->m_flX2[nSubIdx], pquad->m_flY2[nSubIdx], pquad->m_flZ2[nSubIdx] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
+					meshBuilder.AdvanceVertex();
+
+					meshBuilder.Position3f( pquad->m_flX3[nSubIdx], pquad->m_flY3[nSubIdx], pquad->m_flZ3[nSubIdx] );
+					meshBuilder.Color4ubv( color );
+					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
+					meshBuilder.AdvanceVertex();
+#else
 					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
 					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
 					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
@@ -2383,6 +2422,7 @@ void CDetailObjectSystem::RenderFastSprites( const Vector &viewOrigin, const Vec
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 					meshBuilder.AdvanceVertex();
+#endif
 					pDraw++;
 				}
 			}
@@ -2584,6 +2624,42 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( const Vector
 
 			FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 
+#ifdef _WIN64
+			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( &pquad->m_Alpha[nSubIdx] );
+
+			uint8 color[4];
+			color[0] = pquad->m_RGBColor[nSubIdx][0];
+			color[1] = pquad->m_RGBColor[nSubIdx][1];
+			color[2] = pquad->m_RGBColor[nSubIdx][2];
+			color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
+
+			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nSubIdx];
+			if ( !pDict )
+			{
+				pDraw++;
+				continue;
+			}
+
+			meshBuilder.Position3f( pquad->m_flX0[nSubIdx], pquad->m_flY0[nSubIdx], pquad->m_flZ0[nSubIdx] );
+			meshBuilder.Color4ubv( color );
+			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
+			meshBuilder.AdvanceVertex();
+
+			meshBuilder.Position3f( pquad->m_flX1[nSubIdx], pquad->m_flY1[nSubIdx], pquad->m_flZ1[nSubIdx] );
+			meshBuilder.Color4ubv( color );
+			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
+			meshBuilder.AdvanceVertex();
+
+			meshBuilder.Position3f( pquad->m_flX2[nSubIdx], pquad->m_flY2[nSubIdx], pquad->m_flZ2[nSubIdx] );
+			meshBuilder.Color4ubv( color );
+			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
+			meshBuilder.AdvanceVertex();
+
+			meshBuilder.Position3f( pquad->m_flX3[nSubIdx], pquad->m_flY3[nSubIdx], pquad->m_flZ3[nSubIdx] );
+			meshBuilder.Color4ubv( color );
+			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
+			meshBuilder.AdvanceVertex();
+#else
 			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
 			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
 			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
@@ -2615,6 +2691,7 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( const Vector
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 			meshBuilder.AdvanceVertex();
+#endif
 			pDraw++;
 		}
 	}
@@ -2738,7 +2815,7 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const Vector &vi
 //-----------------------------------------------------------------------------
 // Gets called each view
 //-----------------------------------------------------------------------------
-bool CDetailObjectSystem::EnumerateLeaf( int leaf, int context )
+bool CDetailObjectSystem::EnumerateLeaf( int leaf, intp context )
 {
 	VPROF_BUDGET( "CDetailObjectSystem::EnumerateLeaf", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
 	Vector v;
@@ -2837,6 +2914,6 @@ void CDetailObjectSystem::BuildDetailObjectRenderLists( const Vector &vViewOrigi
 
 	ISpatialQuery* pQuery = engine->GetBSPTreeQuery();
 	pQuery->EnumerateLeavesInSphere( CurrentViewOrigin(), 
-									 cl_detaildist.GetFloat(), this, (int)&ctx );
+									 cl_detaildist.GetFloat(), this, (intp)&ctx );
 }
 

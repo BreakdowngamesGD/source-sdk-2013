@@ -114,7 +114,7 @@ public:
 		else
 		{
 			int result = 0;
-			for ( int i = pGroup->followers.Head(); i != pGroup->followers.InvalidIndex(); i = pGroup->followers.Next( i ) )
+			for ( intp i = pGroup->followers.Head(); i != pGroup->followers.InvalidIndex(); i = pGroup->followers.Next( i ) )
 			{
 				if ( pGroup->followers[i].hFollower && pGroup->followers[i].hFollower->ClassMatches( iszClassname ) )
 				{
@@ -134,7 +134,7 @@ public:
 			return 0;
 		}
 
-		int h = pGroup->followers.Head();
+		intp h = pGroup->followers.Head();
 
 		while( h != pGroup->followers.InvalidIndex() )
 		{
@@ -257,7 +257,10 @@ CAI_FollowBehavior::CAI_FollowBehavior( const AI_FollowParams_t &params )
 
 CAI_FollowBehavior::~CAI_FollowBehavior()
 {
-	Assert( !m_hFollowManagerInfo.m_pGroup );
+	if ( m_hFollowManagerInfo.m_pGroup )
+	{
+		g_AIFollowManager.RemoveFollower( m_hFollowManagerInfo );
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -318,7 +321,10 @@ void CAI_FollowBehavior::SetParameters( const AI_FollowParams_t &params )
 
 CBaseEntity * CAI_FollowBehavior::GetFollowTarget()
 { 
-	return m_hFollowTarget;
+	CBaseEntity *pTarget = m_hFollowTarget.Get();
+	if ( !pTarget || pTarget->IsMarkedForDeletion() )
+		return NULL;
+	return pTarget;
 }
 
 //-------------------------------------
@@ -439,20 +445,34 @@ bool CAI_FollowBehavior::UpdateFollowPosition()
 {
 	AI_PROFILE_SCOPE( CAI_FollowBehavior_UpdateFollowPosition );
 
+	CBaseEntity *pFollowTarget = GetFollowTarget();
+	if ( pFollowTarget == NULL )
+	{
+		if ( m_hFollowManagerInfo.m_pGroup )
+		{
+			g_AIFollowManager.RemoveFollower( m_hFollowManagerInfo );
+		}
+		m_hFollowTarget = NULL;
+		m_flTimeUpdatedFollowPosition = 0;
+		m_FollowNavGoal.position = vec3_origin;
+		ClearFollowPoint();
+		m_TargetMonitor.ClearMark();
+		return false;
+	}
+
 	if ( m_flTimeUpdatedFollowPosition == gpGlobals->curtime )
 	{
 		return true;
 	}
-
-	if (m_hFollowTarget == NULL)
-		return false;
 	
 	if ( !g_AIFollowManager.CalcFollowPosition( m_hFollowManagerInfo, &m_FollowNavGoal ) )
 	{
+		m_flTimeUpdatedFollowPosition = 0;
+		m_FollowNavGoal.position = vec3_origin;
+		ClearFollowPoint();
+		m_TargetMonitor.ClearMark();
 		return false;
 	}
-
-	CBaseEntity *pFollowTarget = GetFollowTarget();
 
 	if ( pFollowTarget->GetParent() )
 	{
@@ -647,6 +667,22 @@ void CAI_FollowBehavior::EndScheduleSelection()
 
 //-------------------------------------
 
+void CAI_FollowBehavior::UpdateOnRemove()
+{
+	if ( m_hFollowManagerInfo.m_pGroup )
+	{
+		g_AIFollowManager.RemoveFollower( m_hFollowManagerInfo );
+	}
+	m_hFollowTarget = NULL;
+	m_flTimeUpdatedFollowPosition = 0;
+	m_FollowNavGoal.position = vec3_origin;
+	ClearFollowPoint();
+	m_TargetMonitor.ClearMark();
+	BaseClass::UpdateOnRemove();
+}
+
+//-------------------------------------
+
 void CAI_FollowBehavior::CleanupOnDeath( CBaseEntity *pCulprit, bool bFireDeathOutput )
 {
 	if ( m_hFollowManagerInfo.m_pGroup )
@@ -680,6 +716,14 @@ void CAI_FollowBehavior::GatherConditions( void )
 
 	if ( !GetFollowTarget() )
 	{
+		if ( m_hFollowManagerInfo.m_pGroup )
+		{
+			g_AIFollowManager.RemoveFollower( m_hFollowManagerInfo );
+		}
+		m_hFollowTarget = NULL;
+		m_flTimeUpdatedFollowPosition = 0;
+		m_FollowNavGoal.position = vec3_origin;
+		m_TargetMonitor.ClearMark();
 		ClearCondition( COND_FOLLOW_PLAYER_IS_LIT );
 		ClearCondition( COND_FOLLOW_PLAYER_IS_NOT_LIT );
 		ClearCondition( COND_FOLLOW_TARGET_VISIBLE );
@@ -734,7 +778,19 @@ void CAI_FollowBehavior::GatherConditions( void )
 	}
 
 	if ( m_flTimeUpdatedFollowPosition == 0 || gpGlobals->curtime - m_flTimeUpdatedFollowPosition > 2.0 )
-		UpdateFollowPosition();
+	{
+		if ( !UpdateFollowPosition() )
+		{
+			ClearFollowPoint();
+			m_TargetMonitor.ClearMark();
+			m_pInterruptWaitPoint = NULL;
+			if ( IsRunning() )
+			{
+				GetOuter()->ClearSchedule( "Follow position invalid" );
+			}
+			return;
+		}
+	}
 
 	if ( IsFollowTargetInRange() )
 	{
@@ -2639,7 +2695,7 @@ bool CAI_FollowManager::AddFollower( CBaseEntity *pTarget, CAI_BaseNPC *pFollowe
 
 		AI_FollowSlot_t *pSlot 		= &pGroup->pFormation->pSlots[slot];
 
-		int i = pGroup->followers.AddToTail( );
+		intp i = pGroup->followers.AddToTail( );
 
 		AI_Follower_t *iterNode = &pGroup->followers[i];
 		iterNode->hFollower 	= pFollower;
@@ -2664,75 +2720,106 @@ bool CAI_FollowManager::AddFollower( CBaseEntity *pTarget, CAI_BaseNPC *pFollowe
 
 bool CAI_FollowManager::CalcFollowPosition( AI_FollowManagerInfoHandle_t& hInfo, AI_FollowNavInfo_t *pNavInfo )
 {
-	if ( hInfo.m_pGroup && hInfo.m_hFollower )
-	{
-		AI_FollowGroup_t *pGroup = hInfo.m_pGroup;
-		Assert( pGroup->hFollowTarget.Get() );
-		CBaseEntity *pTarget = pGroup->hFollowTarget;
+	if ( !pNavInfo || !hInfo.m_pGroup || !hInfo.m_hFollower )
+		return false;
 
-		AI_Follower_t *iterNode = &pGroup->followers[hInfo.m_hFollower];
-		if ( iterNode->navInfo.position != vec3_origin )
+	AI_FollowGroup_t *pGroup = hInfo.m_pGroup;
+	if ( !pGroup->pFormation || !pGroup->followers.IsValidIndex( hInfo.m_hFollower ) )
+		return false;
+
+	CBaseEntity *pTarget = pGroup->hFollowTarget.Get();
+	if ( !pTarget || pTarget->IsMarkedForDeletion() )
+		return false;
+
+	AI_Follower_t *iterNode = &pGroup->followers[hInfo.m_hFollower];
+	const Vector &navOffset = iterNode->navInfo.position;
+	const Vector targetCenter = pTarget->WorldSpaceCenter();
+	if ( !navOffset.IsValid() || !targetCenter.IsValid() )
+		return false;
+
+	if ( navOffset != vec3_origin )
+	{
+		QAngle angles = pTarget->GetLocalAngles();
+		if ( !angles.IsValid() )
 		{
-			QAngle angles = pTarget->GetLocalAngles();
-			angles.x = angles.z = 0;
-				
-			matrix3x4_t fRotateMatrix;
-			AngleMatrix(angles, fRotateMatrix);
-			
-			VectorRotate( iterNode->navInfo.position, fRotateMatrix, pNavInfo->position);
-			pNavInfo->position += pTarget->WorldSpaceCenter();
+			angles = vec3_angle;
 		}
-		else
-		{
-			pNavInfo->position = iterNode->navInfo.position + pTarget->WorldSpaceCenter();
-		}
+		angles.x = angles.z = 0;
 			
-		pNavInfo->tolerance 			= iterNode->navInfo.tolerance;
-		pNavInfo->range 				= iterNode->navInfo.range;
-		pNavInfo->Zrange 				= iterNode->navInfo.Zrange;
-		pNavInfo->flags					= pGroup->pFormation->flags;
-		pNavInfo->followPointTolerance 	= pGroup->pFormation->followPointTolerance;
-		pNavInfo->targetMoveTolerance 	= pGroup->pFormation->targetMoveTolerance;
-		pNavInfo->repathOnRouteTolerance = pGroup->pFormation->repathOnRouteTolerance;
-		pNavInfo->walkTolerance 		= pGroup->pFormation->walkTolerance;
-		pNavInfo->coverTolerance		= pGroup->pFormation->coverTolerance;
-		pNavInfo->enemyLOSTolerance		= pGroup->pFormation->enemyLOSTolerance;
-		pNavInfo->chaseEnemyTolerance	= pGroup->pFormation->chaseEnemyTolerance;
-		return true;
-	}		
-	return false;
+		matrix3x4_t fRotateMatrix;
+		AngleMatrix(angles, fRotateMatrix);
+		
+		VectorRotate( navOffset, fRotateMatrix, pNavInfo->position);
+		pNavInfo->position += targetCenter;
+	}
+	else
+	{
+		pNavInfo->position = navOffset + targetCenter;
+	}
+
+	if ( !pNavInfo->position.IsValid() )
+	{
+		pNavInfo->position = vec3_origin;
+		return false;
+	}
+		
+	pNavInfo->tolerance 			= iterNode->navInfo.tolerance;
+	pNavInfo->range 				= iterNode->navInfo.range;
+	pNavInfo->Zrange 				= iterNode->navInfo.Zrange;
+	pNavInfo->flags					= pGroup->pFormation->flags;
+	pNavInfo->followPointTolerance 	= pGroup->pFormation->followPointTolerance;
+	pNavInfo->targetMoveTolerance 	= pGroup->pFormation->targetMoveTolerance;
+	pNavInfo->repathOnRouteTolerance = pGroup->pFormation->repathOnRouteTolerance;
+	pNavInfo->walkTolerance 		= pGroup->pFormation->walkTolerance;
+	pNavInfo->coverTolerance		= pGroup->pFormation->coverTolerance;
+	pNavInfo->enemyLOSTolerance		= pGroup->pFormation->enemyLOSTolerance;
+	pNavInfo->chaseEnemyTolerance	= pGroup->pFormation->chaseEnemyTolerance;
+	return true;
 }
 
 //-------------------------------------
 
 bool CAI_FollowManager::RedistributeSlots( AI_FollowGroup_t *pGroup )
 {
+	if ( !pGroup || !pGroup->pFormation )
+		return false;
+
+	CBaseEntity *pTarget = pGroup->hFollowTarget.Get();
+	if ( !pTarget || pTarget->IsMarkedForDeletion() )
+		return false;
+
 	bool result = false;
 
 	CUtlRBTree<CBaseEntity *> movedFollowers;
 	SetDefLessFunc( movedFollowers );
 
-	const Vector &originFollowed = pGroup->hFollowTarget->GetAbsOrigin();
+	const Vector &originFollowed = pTarget->GetAbsOrigin();
+	if ( !originFollowed.IsValid() )
+		return false;
+
 	int 		  bestSlot;
 
 	while ( ( bestSlot = FindBestSlot( pGroup ) ) != -1 && ((int)movedFollowers.Count() < pGroup->followers.Count()) )
 	{
 		AI_FollowSlot_t *  pSlot 	  = &pGroup->pFormation->pSlots[bestSlot];
 		Vector			   slotPos	  = originFollowed + pSlot->position;
-		int  h			= pGroup->followers.Head();
-		int  hBest 		= pGroup->followers.InvalidIndex();
+		intp h			= pGroup->followers.Head();
+		intp hBest 		= pGroup->followers.InvalidIndex();
 		float 			   distSqBest = FLT_MAX;
 		
 		while ( h != pGroup->followers.InvalidIndex() )
 		{
 			AI_Follower_t *p = &pGroup->followers[h];
+			CBaseEntity *pFollowerEnt = p->hFollower.Get();
 
-			if ( movedFollowers.Find( p->hFollower ) == movedFollowers.InvalidIndex() && 
+			if ( pFollowerEnt && !pFollowerEnt->IsMarkedForDeletion() &&
+				 movedFollowers.Find( pFollowerEnt ) == movedFollowers.InvalidIndex() && 
 				 ( p->slot == -1 || pSlot->priority > pGroup->pFormation->pSlots[p->slot].priority ) )
 			{
-				float distSqCur = ( p->hFollower->GetAbsOrigin() - slotPos ).LengthSqr();
+				float distSqCur = ( pFollowerEnt->GetAbsOrigin() - slotPos ).LengthSqr();
 				if ( distSqCur < distSqBest )
 				{
+					distSqBest = distSqCur;
 					hBest = h;
 				}
 			}
@@ -2765,20 +2852,24 @@ void CAI_FollowManager::ChangeFormation( AI_FollowManagerInfoHandle_t& hInfo, AI
 		return;
 
 	AI_FollowGroup_t *pGroup = hInfo.m_pGroup;
+	if ( !pGroup->followers.IsValidIndex( hInfo.m_hFollower ) )
+		return;
 	AI_FollowFormation_t *pNewFormation = AIGetFormation( formation );
-	if ( pNewFormation == pGroup->pFormation )
+	if ( !pNewFormation || pNewFormation == pGroup->pFormation )
 		return;
 
-	int h = pGroup->followers.Head();
+	intp h = pGroup->followers.Head();
 		
 	while ( h != pGroup->followers.InvalidIndex() )
 	{
-		CAI_FollowBehavior *pFollowBehavior;
+		CAI_FollowBehavior *pFollowBehavior = NULL;
 		
 		AI_Follower_t *p = &pGroup->followers[h];
 		p->slot = -1;
-		p->hFollower->GetBehavior( &pFollowBehavior );
-		Assert( pFollowBehavior );
+		if ( p->hFollower.Get() && !p->hFollower->IsMarkedForDeletion() )
+		{
+			p->hFollower->GetBehavior( &pFollowBehavior );
+		}
 		if ( pFollowBehavior )
 		{
 			pFollowBehavior->m_params.formation = formation;
@@ -2814,23 +2905,32 @@ void CAI_FollowManager::RemoveFollower( AI_FollowManagerInfoHandle_t& hInfo )
 	if ( hInfo.m_pGroup && hInfo.m_hFollower )
 	{
 		AI_FollowGroup_t *pGroup = hInfo.m_pGroup;
-		AI_Follower_t* iterNode = &pGroup->followers[hInfo.m_hFollower];
+		if ( pGroup->followers.IsValidIndex( hInfo.m_hFollower ) )
+		{
+			AI_Follower_t* iterNode = &pGroup->followers[hInfo.m_hFollower];
 
-		int slot = iterNode->slot;
-		pGroup->slotUsage.Clear( slot );
-		pGroup->followers.Remove( hInfo.m_hFollower );
-		if ( pGroup->followers.Count() == 0 )
-		{
-			RemoveGroup( pGroup );
-		}
-		else
-		{
-			if ( pGroup->hFollowTarget != NULL ) // NULL on level unload
+			int slot = iterNode->slot;
+			if ( slot >= 0 && slot < pGroup->slotUsage.GetNumBits() )
 			{
-				RedistributeSlots( pGroup );
+				pGroup->slotUsage.Clear( slot );
+			}
+			pGroup->followers.Remove( hInfo.m_hFollower );
+			if ( pGroup->followers.Count() == 0 )
+			{
+				RemoveGroup( pGroup );
+			}
+			else
+			{
+				CBaseEntity *pTarget = pGroup->hFollowTarget.Get();
+				if ( pTarget != NULL && !pTarget->IsMarkedForDeletion() ) // NULL on level unload / removal
+				{
+					RedistributeSlots( pGroup );
+				}
 			}
 		}
-	}		
+	}
+	hInfo.m_pGroup = NULL;
+	hInfo.m_hFollower = 0;
 }
 
 //-------------------------------------
@@ -2924,7 +3024,7 @@ AI_FollowGroup_t *CAI_FollowManager::FindFollowerGroup( CBaseEntity *pFollower )
 {
 	for ( int i = 0; i < m_groups.Count(); i++ )
 	{
-		int h = m_groups[i]->followers.Head();
+		intp h = m_groups[i]->followers.Head();
 		while( h != m_groups[i]->followers.InvalidIndex() )
 		{
 			AI_Follower_t *p = &m_groups[i]->followers[h];

@@ -13,8 +13,13 @@
 #include "vstdlib/vstdlib.h"
 
 // handle to a KeyValues key name symbol
+#ifdef _WIN64
+typedef intp HKeySymbol;
+#define INVALID_KEY_SYMBOL (HKeySymbol)(-1)
+#else
 typedef int HKeySymbol;
 #define INVALID_KEY_SYMBOL (-1)
+#endif
 
 //-----------------------------------------------------------------------------
 // Purpose: Interface to shared data repository for KeyValues (included in vgui_controls.lib)

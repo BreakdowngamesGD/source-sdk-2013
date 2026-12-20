@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "in_buttons.h"
 #include "engine/IEngineSound.h"
 #include "ammodef.h"
@@ -328,9 +329,27 @@ void CBaseCombatWeapon::Precache( void )
 	}
 	else
 	{
-		// Couldn't read data file, remove myself
-		Warning( "Error reading weapon data file for: %s\n", GetWeaponScriptName() );
-	//	Remove( );	//don't remove, this gets released soon!
+		// In strict vanilla hl2 mode, suppress EZ2/Mapbase-only weapon script errors
+		const char *pszScript = GetWeaponScriptName();
+		bool bSuppressHL2 = IsGameModeHL2() && pszScript && (
+			!Q_stricmp( pszScript, "weapon_ar2_proto" ) ||
+			!Q_stricmp( pszScript, "weapon_displacer_pistol" ) ||
+			!Q_stricmp( pszScript, "weapon_manhacktoss" ) ||
+			!Q_stricmp( pszScript, "weapon_arbeit_shotgun" ) ||
+			!Q_stricmp( pszScript, "weapon_arbeit_clipboard" ) ||
+			!Q_stricmp( pszScript, "weapon_css_xm1014" ) ||
+			!Q_stricmp( pszScript, "weapon_css_m3" ) ||
+			!Q_stricmp( pszScript, "weapon_slam" ) ||
+			!Q_stricmp( pszScript, "weapon_smg2" ) ||
+			!Q_stricmp( pszScript, "weapon_endgame" ) ||
+			!Q_stricmp( pszScript, "weapon_flaregun" ) ||
+			!Q_stricmp( pszScript, "weapon_sniperrifle" ) ||
+			!Q_stricmp( pszScript, "weapon_pulsepistol" ) ||
+			!Q_stricmp( pszScript, "weapon_custom_scripted1" ) );
+		if ( !bSuppressHL2 )
+		{
+			Warning( "Error reading weapon data file for: %s\n", pszScript );
+		}
 	}
 }
 

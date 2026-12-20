@@ -191,7 +191,9 @@ public:
 	//  and execute or execute pFunctor right after completing current job and
 	//  before looking for another job.
 	//-----------------------------------------------------
+#ifndef _WIN64
 	virtual void ExecuteHighPriorityFunctor( CFunctor *pFunctor ) = 0;
+#endif
 
 	//-----------------------------------------------------
 	// Add an function object to the queue (master thread)

@@ -5,6 +5,8 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
+extern ConVar sv_aim_assist_vehicle;
 #include "vehicle_base.h"
 #include "engine/IEngineSound.h"
 #include "in_buttons.h"
@@ -1052,7 +1054,7 @@ void CPropAirboat::ComputeAimPoint( Vector *pVecAimPoint )
 {
 	Vector vecEyeDirection;
 
-	if( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE )
+	if( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE || ( ( IsGameModeHL2() || IsGameModeHL2R() ) && sv_aim_assist_vehicle.GetBool() ) )
 	{
 		// Use autoaim as the eye dir.
 		autoaim_params_t params;

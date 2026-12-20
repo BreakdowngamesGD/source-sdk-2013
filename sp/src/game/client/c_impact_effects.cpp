@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "fx.h"
 #include "fx_sparks.h"
 #include "clienteffectprecachesystem.h"
@@ -72,9 +73,18 @@ void FX_CacheMaterialHandles( void )
 	g_Mat_Fleck_Tile[1] = ParticleMgr()->GetPMaterial("effects/fleck_tile2");
 
 #ifdef EZ
-	g_Mat_DustPuff[0] = ParticleMgr()->GetPMaterial("particle/newImpacts/particle_impact_dust1"); // BREADMAN - was particle_smokegrenade
-	g_Mat_DustPuff[1] = ParticleMgr()->GetPMaterial("particle/newImpacts/particle_impact_dust2"); // BREADMAN- was particle_noisesphere
-	g_Mat_DustPuff[2] = ParticleMgr()->GetPMaterial("particle/particle_smokegrenade");
+	if ( IsGameModeEZ2() )
+	{
+		g_Mat_DustPuff[0] = ParticleMgr()->GetPMaterial("particle/newImpacts/particle_impact_dust1"); // BREADMAN - was particle_smokegrenade
+		g_Mat_DustPuff[1] = ParticleMgr()->GetPMaterial("particle/newImpacts/particle_impact_dust2"); // BREADMAN- was particle_noisesphere
+		g_Mat_DustPuff[2] = ParticleMgr()->GetPMaterial("particle/particle_smokegrenade");
+	}
+	else
+	{
+		g_Mat_DustPuff[0] = ParticleMgr()->GetPMaterial("particle/particle_smokegrenade");
+		g_Mat_DustPuff[1] = ParticleMgr()->GetPMaterial("particle/particle_noisesphere");
+		g_Mat_DustPuff[2] = ParticleMgr()->GetPMaterial("particle/particle_smokegrenade");
+	}
 #else
 	g_Mat_DustPuff[0] = ParticleMgr()->GetPMaterial("particle/particle_smokegrenade");
 	g_Mat_DustPuff[1] = ParticleMgr()->GetPMaterial("particle/particle_noisesphere");

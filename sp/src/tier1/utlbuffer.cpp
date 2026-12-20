@@ -351,6 +351,21 @@ void CUtlBuffer::EnsureCapacity( int num )
 //-----------------------------------------------------------------------------
 // Base get method from which all others derive
 //-----------------------------------------------------------------------------
+#ifdef _WIN64
+bool CUtlBuffer::Get( void* pMem, int size )
+{
+	if ( size > 0 && CheckGet( size ) )
+	{
+		int Index = m_Get - m_nOffset;
+		Assert( m_Memory.IsIdxValid( Index ) && m_Memory.IsIdxValid( Index + size - 1 ) );
+
+		memcpy( pMem, &m_Memory[ Index ], size );
+		m_Get += size;
+		return true;
+	}
+	return false;
+}
+#else
 void CUtlBuffer::Get( void* pMem, int size )
 {
 	if ( size > 0 && CheckGet( size ) )
@@ -362,6 +377,7 @@ void CUtlBuffer::Get( void* pMem, int size )
 		m_Get += size;
 	}
 }
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -1585,6 +1601,28 @@ bool CUtlBuffer::IsBigEndian( void )
 //-----------------------------------------------------------------------------
 // null terminate the buffer
 //-----------------------------------------------------------------------------
+#ifdef _WIN64
+void CUtlBuffer::AddNullTermination( int nPut )
+{
+	if ( nPut > m_nMaxPut )
+	{
+		if ( !IsReadOnly() && ((m_Error & PUT_OVERFLOW) == 0) )
+		{
+			if ( CheckPut( 1 ) )
+			{
+				int Index = nPut - m_nOffset;
+				Assert( m_Memory.IsIdxValid( Index ) );
+				if ( Index >= 0 )
+				{
+					m_Memory[Index] = 0;
+				}
+			}
+		}
+		m_nMaxPut = nPut;
+	}
+}
+#endif
+
 void CUtlBuffer::AddNullTermination( void )
 {
 	if ( m_Put > m_nMaxPut )

@@ -1062,7 +1062,11 @@ public:
 	float *GetInitialFloatAttributePtrForWrite( int nAttribute, int nParticleNumber );
 	fltx4 *GetInitialM128AttributePtrForWrite( int nAttribute, size_t *pStrideOut );
 
+#ifdef _WIN64
+	void Simulate( float dt, bool updateBboxOnly = false );
+#else
 	void Simulate( float dt );
+#endif
 	void SkipToTime( float t );
 
 	// the camera objetc may be compared for equality against control point objects
@@ -1094,7 +1098,11 @@ public:
 
 	// Used to retrieve the position of a control point
 	// somewhere between m_fCurTime and m_fCurTime - m_fPreviousDT
+#ifdef _WIN64
+	void GetControlPointAtTime( int nControlPoint, float flTime, Vector *pControlPoint ) const;
+#else
 	void GetControlPointAtTime( int nControlPoint, float flTime, Vector *pControlPoint );
+#endif
 	void GetControlPointAtPrevTime( int nControlPoint, Vector *pControlPoint );
 	void GetControlPointOrientationAtTime( int nControlPoint, float flTime, Vector *pForward, Vector *pRight, Vector *pUp );
 	void GetControlPointTransformAtTime( int nControlPoint, float flTime, matrix3x4_t *pMat );
@@ -1270,6 +1278,9 @@ public:
 	int m_nMaxAllowedParticles;
 	bool m_bDormant;
 	bool m_bEmissionStopped;
+#ifdef _WIN64
+	bool m_bRequiresOrderInvariance;
+#endif
 
 	int m_LocalLightingCP;
 	Color m_LocalLighting;
@@ -1337,6 +1348,9 @@ private:
 	
 	// How many frames have we drawn?
 	int m_nDrawnFrames;
+#ifdef _WIN64
+	int m_nSimulatedFrames;
+#endif
 
 	Vector m_Center;										// average of particle centers
 

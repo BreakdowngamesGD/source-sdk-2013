@@ -193,7 +193,11 @@ public:
 	float			GetFloat( );
 	double			GetDouble( );
 	void			GetString( char* pString, int nMaxChars = 0 );
+#ifdef _WIN64
+	bool			Get( void* pMem, int size );
+#else
 	void			Get( void* pMem, int size );
+#endif
 	void			GetLine( char* pLine, int nMaxChars = 0 );
 
 	// Used for getting objects that have a byteswap datadesc defined
@@ -359,6 +363,9 @@ protected:
 	bool CheckGet( int size );
 
 	void AddNullTermination( );
+#ifdef _WIN64
+	void AddNullTermination( int nPut );
+#endif
 
 	// Methods to help with pretty-printing
 	bool WasLastCharacterCR();

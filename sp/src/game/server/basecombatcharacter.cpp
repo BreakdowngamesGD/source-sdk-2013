@@ -6,6 +6,7 @@
 
 #include "cbase.h"
 #include "basecombatcharacter.h"
+#include "game_mode_config.h"
 #include "basecombatweapon.h"
 #include "animation.h"
 #include "gib.h"
@@ -961,7 +962,10 @@ void CBaseCombatCharacter::Precache()
 	PrecacheScriptSound( "BaseCombatCharacter.AmmoPickup" );
 
 #ifdef EZ
-	PrecacheParticleSystem( "hgib" );
+	if ( !IsGameModeHL2() )
+	{
+		PrecacheParticleSystem( "hgib" );
+	}
 #endif
 
 	for ( int i = m_Relationship.Count() - 1; i >= 0 ; i--) 
@@ -1052,7 +1056,10 @@ bool CBaseCombatCharacter::CorpseGib( const CTakeDamageInfo &info )
 
 #ifdef EZ
 		// Explode dramatically
-		DispatchParticleEffect( "hgib", WorldSpaceCenter(), GetAbsAngles() );
+		if ( !IsGameModeHL2() )
+		{
+			DispatchParticleEffect( "hgib", WorldSpaceCenter(), GetAbsAngles() );
+		}
 #endif
 	}
 	else if ( HasAlienGibs() )

@@ -48,6 +48,7 @@
 #ifdef EZ2
 #include "ez2/ez2_player.h"
 #include "npc_citizen17.h"
+#include "game_mode_config.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -528,6 +529,9 @@ void CNPC_Combine::Use(CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE u
 //-----------------------------------------------------------------------------
 bool CNPC_Combine::IsCommandable()
 {
+	if ( !IsGameModeEZ2() )
+		return false;
+
 	return HasSpawnFlags(SF_COMBINE_COMMANDABLE) || BaseClass::IsCommandable();
 }
 

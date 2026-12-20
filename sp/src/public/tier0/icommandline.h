@@ -25,6 +25,9 @@ public:
 
 	// Check whether a particular parameter exists
 	virtual	const char	*CheckParm( const char *psz, const char **ppszValue = 0 ) const = 0;
+#ifdef _WIN64
+	virtual bool		HasParm( const char *psz ) const = 0;
+#endif
 	virtual void		RemoveParm( const char *parm ) = 0;
 	virtual void		AppendParm( const char *pszParm, const char *pszValues ) = 0;
 
@@ -40,6 +43,9 @@ public:
 	
 	// copies the string passwed
 	virtual void SetParm( int nIndex, char const *pNewParm ) =0;
+#ifdef _WIN64
+	virtual const char *ParmValueByIndex( int nIndex, const char *pDefaultVal = 0 ) const = 0;
+#endif
 };
 
 //-----------------------------------------------------------------------------

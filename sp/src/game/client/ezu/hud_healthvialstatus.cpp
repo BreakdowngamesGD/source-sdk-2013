@@ -9,6 +9,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "hud.h"
 #include "hudelement.h"
 #include "hud_macros.h"
@@ -118,6 +119,9 @@ void CHudHealthVialStatus::Reset( void )
 //-----------------------------------------------------------------------------
 bool CHudHealthVialStatus::ShouldDraw( void )
 {
+	if ( !IsGameModeEZ2() )
+		return false;
+
 	bool bNeedsDraw = false;
 
 	C_BaseHLPlayer *pPlayer = (C_BaseHLPlayer *)C_BasePlayer::GetLocalPlayer();

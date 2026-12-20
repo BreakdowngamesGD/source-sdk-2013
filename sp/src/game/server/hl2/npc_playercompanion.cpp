@@ -7,6 +7,9 @@
 #include "cbase.h"
 
 #include "npc_playercompanion.h"
+#ifdef EZ2
+#include "game_mode_config.h"
+#endif
 
 #include "combine_mine.h"
 #include "fire.h"
@@ -316,13 +319,18 @@ void CNPC_PlayerCompanion::Spawn()
 // In Entropy: Zero 2, player companions can do friendly fire damage. Additionally, rebels are considered to be 'player companions' even though they are enemies
 #ifndef EZ
 	CapabilitiesAdd( bits_CAP_NO_HIT_PLAYER );
+#else
+	if ( !IsGameModeEZ2() )
+	{
+		CapabilitiesAdd( bits_CAP_NO_HIT_PLAYER );
+	}
 #endif
 	CapabilitiesAdd(bits_CAP_NO_HIT_SQUADMATES | bits_CAP_FRIENDLY_DMG_IMMUNE);
 
 
 	CapabilitiesAdd( bits_CAP_MOVE_GROUND );
 #ifdef EZ2
-	if (!IsCombine())
+	if ( IsGameModeEZ2() && !IsCombine() )
 		CapabilitiesAdd( bits_CAP_MOVE_JUMP); // 1upD - "player companions" (Rebels and beyond) should jump!
 #endif
 	SetMoveType( MOVETYPE_STEP );
@@ -974,7 +982,8 @@ int CNPC_PlayerCompanion::SelectSchedule()
 	if ( schedule != SCHED_NONE )
 		return schedule;
 
-	if ( ShouldDeferToFollowBehavior() )
+	CBaseEntity *pFollowTarget = GetFollowBehavior().GetFollowTarget();
+	if ( pFollowTarget && !pFollowTarget->IsMarkedForDeletion() && ShouldDeferToFollowBehavior() )
 	{
 		DeferSchedulingToBehavior( &(GetFollowBehavior()) );
 	}
@@ -1221,13 +1230,17 @@ bool CNPC_PlayerCompanion::CanReload( void )
 //-----------------------------------------------------------------------------
 bool CNPC_PlayerCompanion::ShouldDeferToFollowBehavior()
 {
+	CBaseEntity *pFollowTarget = GetFollowBehavior().GetFollowTarget();
+	if ( !pFollowTarget || pFollowTarget->IsMarkedForDeletion() )
+		return false;
+
 	if ( !GetFollowBehavior().CanSelectSchedule() || !GetFollowBehavior().FarFromFollowTarget() )
 		return false;
 
 #ifndef EZ
-	if ( m_StandoffBehavior.CanSelectSchedule() && !m_StandoffBehavior.IsBehindBattleLines( GetFollowBehavior().GetFollowTarget()->GetAbsOrigin() ) )
+	if ( m_StandoffBehavior.CanSelectSchedule() && !m_StandoffBehavior.IsBehindBattleLines( pFollowTarget->GetAbsOrigin() ) )
 #else
-	if ( GetStandoffBehavior().CanSelectSchedule() && !GetStandoffBehavior().IsBehindBattleLines( GetFollowBehavior().GetFollowTarget()->GetAbsOrigin() ) )
+	if ( GetStandoffBehavior().CanSelectSchedule() && !GetStandoffBehavior().IsBehindBattleLines( pFollowTarget->GetAbsOrigin() ) )
 #endif
 		return false;
 
@@ -4449,7 +4462,7 @@ void CNPC_PlayerCompanion::InputClearAllOuputs( inputdata_t &inputdata )
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset[0]);
+				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)this + (intp)dataDesc->fieldOffset[0]);
 				pOutput->DeleteAllElements();
 				/*
 				int nConnections = pOutput->NumberOfElements();

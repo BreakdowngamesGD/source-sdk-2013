@@ -23,6 +23,7 @@
 
 #ifdef EZ2
 #include "in_buttons.h"
+#include "game_mode_config.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -152,7 +153,7 @@ private:
 #ifdef EZ2
 	bool IsWeaponSplitSelect( C_BaseCombatWeapon *pWeapon )
 	{
-		return pWeapon->GetWpnData().bSplitSelect;
+		return IsGameModeEZ2() && pWeapon->GetWpnData().bSplitSelect;
 	}
 #endif
 

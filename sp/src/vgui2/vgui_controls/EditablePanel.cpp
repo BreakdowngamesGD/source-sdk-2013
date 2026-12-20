@@ -882,6 +882,16 @@ void EditablePanel::SetControlEnabled(const char *controlName, bool enabled)
 //-----------------------------------------------------------------------------
 // Purpose: Shortcut function to setting visibility state of control
 //-----------------------------------------------------------------------------
+#ifdef _WIN64
+void EditablePanel::SetControlVisible(const char *controlName, bool visible, bool bSearchParents)
+{
+	Panel *control = FindChildByName(controlName, bSearchParents);
+	if (control)
+	{
+		control->SetVisible(visible);
+	}
+}
+#else
 void EditablePanel::SetControlVisible(const char *controlName, bool visible)
 {
 	Panel *control = FindChildByName(controlName);
@@ -890,6 +900,7 @@ void EditablePanel::SetControlVisible(const char *controlName, bool visible)
 		control->SetVisible(visible);
 	}
 }
+#endif
 	
 //-----------------------------------------------------------------------------
 // Purpose: Shortcut function to set data in child controls

@@ -91,6 +91,9 @@ static int gSizes[FIELD_TYPECOUNT] =
 	FIELD_SIZE( FIELD_MATERIALINDEX ),
 
 	FIELD_SIZE( FIELD_VECTOR2D ),
+#ifdef _WIN64
+	FIELD_SIZE( FIELD_INTEGER64 ),
+#endif
 };
 
 
@@ -736,6 +739,12 @@ bool CSave::WriteBasicField( const char *pname, void *pData, datamap_t *pRootMap
 			WriteInt( pField->fieldName, (int *)pData, pField->fieldSize );
 			break;
 
+#ifdef _WIN64
+		case FIELD_INTEGER64:
+			WriteData( pField->fieldName, sizeof(int64) * pField->fieldSize, ((char *)pData) );
+			break;
+#endif
+
 		case FIELD_BOOLEAN:
 			WriteBool( pField->fieldName, (bool *)pData, pField->fieldSize );
 			break;
@@ -1314,6 +1323,12 @@ bool CSave::WriteGameField( const char *pname, void *pData, datamap_t *pRootMap,
 			WriteInterval( pField->fieldName, (interval_t *)pData, pField->fieldSize );
 			break;
 
+#ifdef _WIN64
+		case FIELD_INTEGER64:
+			WriteData( pField->fieldName, sizeof(int64) * pField->fieldSize, ((char *)pData) );
+			break;
+#endif
+
 		default:
 			Warning( "Bad field type\n" );
 			Assert(0);
@@ -1396,6 +1411,14 @@ void CRestore::ReadBasicField( const SaveRestoreRecordHeader_t &header, void *pD
 			ReadInt( (int *)pDest, pField->fieldSize, header.size );
 			break;
 		}
+
+#ifdef _WIN64
+		case FIELD_INTEGER64:
+		{
+			ReadData( (char *)pDest, sizeof(int64) * pField->fieldSize, header.size );
+			break;
+		}
+#endif
 
 		case FIELD_BOOLEAN:
 		{
@@ -2153,6 +2176,12 @@ void CRestore::ReadGameField( const SaveRestoreRecordHeader_t &header, void *pDe
 		case FIELD_INTERVAL:
 			ReadInterval( (interval_t *)pDest, pField->fieldSize, header.size );
 			break;
+
+#ifdef _WIN64
+		case FIELD_INTEGER64:
+			ReadData( (char *)pDest, sizeof(int64) * pField->fieldSize, header.size );
+			break;
+#endif
 
 		default:
 			Warning( "Bad field type\n" );

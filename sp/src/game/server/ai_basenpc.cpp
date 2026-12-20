@@ -108,6 +108,7 @@
 #ifdef EZ
 #include "pointhurt.h"
 #include "items.h"
+#include "game_mode_config.h"
 #endif
 
 #include "env_debughistory.h"
@@ -657,9 +658,12 @@ void CAI_BaseNPC::Event_Killed( const CTakeDamageInfo &info )
 	// It's probably not that bad if you think about how many NPCs die at any given time and what the other solutions are like.
 	// 
 	// -Blixibon
-	if ( CBasePlayer *pPlayer = UTIL_GetLocalPlayer() )
+	if ( IsGameModeEZ2() )
 	{
-		pPlayer->Event_NPCKilled(this, info);
+		if ( CBasePlayer *pPlayer = UTIL_GetLocalPlayer() )
+		{
+			pPlayer->Event_NPCKilled(this, info);
+		}
 	}
 #endif
 

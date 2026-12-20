@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=====================================================================================//
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "c_rope.h"
 #include "beamdraw.h"
 #include "view.h"
@@ -483,21 +484,92 @@ void CRopeManager::AddToRenderCache( C_RopeKeyframe *pRope )
 }
 
 #ifdef MAPBASE
-#define OUTPUT_2SPLINE_VERTS( t, u )									\
-	meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );	\
-	meshBuilder.Position3f( (t), u, 0 );					\
-	meshBuilder.TexCoord4fv( 0, vecP0.Base() );				\
-	meshBuilder.TexCoord4fv( 1, vecP1.Base() );				\
-	meshBuilder.TexCoord4fv( 2, vecP2.Base() );				\
-	meshBuilder.TexCoord4fv( 3, vecP3.Base() );				\
-	meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>(); \
-	meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );	\
-	meshBuilder.Position3f( (t), u, 1 );					\
-	meshBuilder.TexCoord4fv( 0, vecP0.Base() );				\
-	meshBuilder.TexCoord4fv( 1, vecP1.Base() );				\
-	meshBuilder.TexCoord4fv( 2, vecP2.Base() );				\
-	meshBuilder.TexCoord4fv( 3, vecP3.Base() );				\
-	meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>(); 
+static inline void OutputRopeVertPair(
+	CMeshBuilder &meshBuilder,
+	bool bUseSplineShader,
+	float t,
+	float u,
+	const Vector4D &vecP0,
+	const Vector4D &vecP1,
+	const Vector4D &vecP2,
+	const Vector4D &vecP3,
+	const Vector &vEyeOrigin,
+	uint8 nRed, uint8 nGreen, uint8 nBlue, uint8 nAlpha )
+{
+	if ( bUseSplineShader )
+	{
+		meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );
+		meshBuilder.Position3f( t, u, 0 );
+		meshBuilder.TexCoord4fv( 0, vecP0.Base() );
+		meshBuilder.TexCoord4fv( 1, vecP1.Base() );
+		meshBuilder.TexCoord4fv( 2, vecP2.Base() );
+		meshBuilder.TexCoord4fv( 3, vecP3.Base() );
+		meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>();
+
+		meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );
+		meshBuilder.Position3f( t, u, 1 );
+		meshBuilder.TexCoord4fv( 0, vecP0.Base() );
+		meshBuilder.TexCoord4fv( 1, vecP1.Base() );
+		meshBuilder.TexCoord4fv( 2, vecP2.Base() );
+		meshBuilder.TexCoord4fv( 3, vecP3.Base() );
+		meshBuilder.AdvanceVertexF<VTX_HAVEPOS | VTX_HAVECOLOR, 5>();
+	}
+	else
+	{
+		// Evaluate Catmull-Rom spline on CPU and emit camera-facing billboard vertices for vanilla Cable_DX9 / DepthWrite
+		const Vector &p0 = vecP0.AsVector3D();
+		const Vector &p1 = vecP1.AsVector3D();
+		const Vector &p2 = vecP2.AsVector3D();
+		const Vector &p3 = vecP3.AsVector3D();
+		float t2 = t * t;
+		float t3 = t2 * t;
+
+		Vector vPos = 0.5f * ( ( 2.0f * p1 ) +
+			( -p0 + p2 ) * t +
+			( 2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 ) * t2 +
+			( -p0 + 3.0f * p1 - 3.0f * p2 + p3 ) * t3 );
+
+		Vector vTangent = 0.5f * ( ( -p0 + p2 ) +
+			2.0f * ( 2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 ) * t +
+			3.0f * ( -p0 + 3.0f * p1 - 3.0f * p2 + p3 ) * t2 );
+		if ( vTangent.NormalizeInPlace() < 1e-4f )
+		{
+			vTangent = p2 - p1;
+			if ( vTangent.NormalizeInPlace() < 1e-4f )
+				vTangent.Init( 0.0f, 0.0f, 1.0f );
+		}
+
+		Vector vToEye = vEyeOrigin - vPos;
+		Vector vSide = vToEye.Cross( vTangent );
+		if ( vSide.NormalizeInPlace() < 1e-4f )
+		{
+			vSide.Init( 1.0f, 0.0f, 0.0f );
+		}
+
+		float flHalfWidth = MAX( 0.5f * vecP1.w, 0.25f );
+		Vector vLeft = vPos - vSide * flHalfWidth;
+		Vector vRight = vPos + vSide * flHalfWidth;
+
+		meshBuilder.Position3fv( vLeft.Base() );
+		meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );
+		meshBuilder.TexCoord2f( 0, 0.0f, u );
+		meshBuilder.TexCoord2f( 1, 0.0f, u );
+		meshBuilder.TangentS3fv( vSide.Base() );
+		meshBuilder.TangentT3fv( vTangent.Base() );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Position3fv( vRight.Base() );
+		meshBuilder.Color4ub( nRed, nGreen, nBlue, nAlpha );
+		meshBuilder.TexCoord2f( 0, 1.0f, u );
+		meshBuilder.TexCoord2f( 1, 1.0f, u );
+		meshBuilder.TangentS3fv( vSide.Base() );
+		meshBuilder.TangentT3fv( vTangent.Base() );
+		meshBuilder.AdvanceVertex();
+	}
+}
+
+#define OUTPUT_2SPLINE_VERTS( t, u ) \
+	OutputRopeVertPair( meshBuilder, bUseSplineShader, (t), (u), vecP0, vecP1, vecP2, vecP3, vCurrentViewOrigin, nRed, nGreen, nBlue, nAlpha )
 
 
 void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_t *pRenderCache, int nRenderCacheCount, const Vector &vCurrentViewForward, const Vector &vCurrentViewOrigin, C_RopeKeyframe::BuildRopeQueuedData_t *pBuildRopeQueuedData, CThreadFastMutex *pRopeDataMutex )
@@ -510,7 +582,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 
 	if ( bShadowDepth && !m_pDepthWriteMaterial && g_pMaterialSystem )
 	{
-		KeyValues *pVMTKeyValues = new KeyValues( "SDK_DepthWrite" );
+		KeyValues *pVMTKeyValues = new KeyValues( IsGameModeEZ2() ? "SDK_DepthWrite" : "DepthWrite" );
 		pVMTKeyValues->SetInt( "$no_fullbright", 1 );
 		pVMTKeyValues->SetInt( "$alphatest", 0 );
 		pVMTKeyValues->SetInt( "$nocull", 1 );
@@ -543,14 +615,22 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 				continue;		
 
 			IMaterial *pMaterial = bShadowDepth ? g_pSplineCableShadowdepth : pRenderCache[iRenderCache].m_pSolidMaterial;
+			if ( bShadowDepth && ( !pMaterial || pMaterial->IsErrorMaterial() ) )
+			{
+				pMaterial = m_pDepthWriteMaterial;
+			}
+			if ( !pMaterial )
+				continue;
 
-			// Need to make sure that all rope materials use the splinerope shader since there are a lot of assumptions about how the shader interfaces with this code.
-			AssertOnce( V_strstr( pMaterial->GetShaderName(), "SDK_Cable" ) != NULL ); // splinerope
+			const char *pszShaderName = pMaterial->GetShaderName();
+			bool bUseSplineShader = pszShaderName && ( V_stristr( pszShaderName, "SplineRope" ) != NULL || V_stristr( pszShaderName, "SDK_Cable" ) != NULL );
 
 			pRenderContext->Bind( pMaterial );
 
 			int nMaxVertices = pRenderContext->GetMaxVerticesToRender( pMaterial );
 			int nMaxIndices = pRenderContext->GetMaxIndicesToRender();
+			if ( nMaxVertices <= 0 || nMaxIndices <= 0 )
+				continue;
 
 			IMesh* pMesh = pRenderContext->GetDynamicMesh( true );
 			CMeshBuilder meshBuilder;

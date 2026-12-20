@@ -1052,7 +1052,11 @@ void C_BaseAnimating::LockStudioHdr()
 	
 	if ( pNewWrapper->GetVirtualModel() )
 	{
+#ifdef _WIN64
+		MDLHandle_t hVirtualModel = (MDLHandle_t)(intp)(pStudioHdr->VirtualModel())&0xffff;
+#else
 		MDLHandle_t hVirtualModel = (MDLHandle_t)(int)(pStudioHdr->virtualModel)&0xffff;
+#endif
 		mdlcache->LockStudioHdr( hVirtualModel );
 	}
 
@@ -1073,7 +1077,11 @@ void C_BaseAnimating::UnlockStudioHdr()
 			// Parallel rendering: don't unlock model data until end of rendering
 			if ( pStudioHdr->GetVirtualModel() )
 			{
+#ifdef _WIN64
+				MDLHandle_t hVirtualModel = (MDLHandle_t)(intp)pStudioHdr->VirtualModel()&0xffff;
+#else
 				MDLHandle_t hVirtualModel = (MDLHandle_t)(int)pStudioHdr->virtualModel&0xffff;
+#endif
 				pCallQueue->QueueCall( mdlcache, &IMDLCache::UnlockStudioHdr, hVirtualModel );
 			}
 			pCallQueue->QueueCall( mdlcache, &IMDLCache::UnlockStudioHdr, m_hStudioHdr );
@@ -1084,7 +1092,11 @@ void C_BaseAnimating::UnlockStudioHdr()
 			// Immediate-mode rendering, can unlock immediately
 			if ( pStudioHdr->GetVirtualModel() )
 			{
+#ifdef _WIN64
+				MDLHandle_t hVirtualModel = (MDLHandle_t)(intp)pStudioHdr->VirtualModel()&0xffff;
+#else
 				MDLHandle_t hVirtualModel = (MDLHandle_t)(int)pStudioHdr->virtualModel&0xffff;
+#endif
 				mdlcache->UnlockStudioHdr( hVirtualModel );
 			}
 			mdlcache->UnlockStudioHdr( m_hStudioHdr );

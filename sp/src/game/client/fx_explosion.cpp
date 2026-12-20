@@ -6,6 +6,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "fx_explosion.h"
+#include "game_mode_config.h"
 #include "clienteffectprecachesystem.h"
 #include "fx_sparks.h"
 #include "dlight.h"
@@ -203,10 +204,14 @@ void C_BaseExplosionEffect::CreateCore( void )
 		return;
 
 #ifdef EZ
-	DispatchParticleEffect( "ExplosionCore", m_vecOrigin, vec3_angle );
-	DispatchParticleEffect( "ExplosionEmbers", m_vecOrigin, vec3_angle );
-	DispatchParticleEffect( "ExplosionFlash", m_vecOrigin, vec3_angle );
-#else
+	if ( IsGameModeEZ2() )
+	{
+		DispatchParticleEffect( "ExplosionCore", m_vecOrigin, vec3_angle );
+		DispatchParticleEffect( "ExplosionEmbers", m_vecOrigin, vec3_angle );
+		DispatchParticleEffect( "ExplosionFlash", m_vecOrigin, vec3_angle );
+		return;
+	}
+#endif
 	Vector	offset;
 	int		i;
 
@@ -558,7 +563,6 @@ void C_BaseExplosionEffect::CreateCore( void )
 			pParticle->m_flRollDelta	= random->RandomFloat( -16.0f, 16.0f );
 		}
 	}
-#endif
 }
 
 //-----------------------------------------------------------------------------

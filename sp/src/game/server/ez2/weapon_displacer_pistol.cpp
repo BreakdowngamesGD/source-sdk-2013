@@ -16,6 +16,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "baseentity.h"
 #include "npc_wilson.h"
 #include "te_effect_dispatch.h"
@@ -54,8 +55,11 @@ void CDisplacerPistol::Precache( void )
 {
 	BaseClass::Precache();
 
-	PrecacheParticleSystem( "red_spawn" );
-	PrecacheParticleSystem( "blue_spawn" );
+	if ( !IsGameModeHL2() )
+	{
+		PrecacheParticleSystem( "red_spawn" );
+		PrecacheParticleSystem( "blue_spawn" );
+	}
 }
 
 //-----------------------------------------------------------------------------

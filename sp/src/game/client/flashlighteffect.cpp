@@ -6,6 +6,8 @@
 
 #include "cbase.h"
 #include "flashlighteffect.h"
+#include "game_mode_config.h"
+#include "materialsystem/itexture.h"
 #include "dlight.h"
 #include "iefx.h"
 #include "iviewrender.h"
@@ -110,15 +112,15 @@ CFlashlightEffect::CFlashlightEffect(int nEntIndex)
 
 #ifdef EZ
 	m_iFlashLightType = type;
-	if ( g_pMaterialSystemHardwareConfig->SupportsBorderColor() && !r_nvg_force_nonbordered.GetBool() && IsNVG() )
+	if ( IsGameModeEZ2() && g_pMaterialSystemHardwareConfig->SupportsBorderColor() && !r_nvg_force_nonbordered.GetBool() && IsNVG() )
 	{
 		m_FlashlightTexture.Init( "effects/Ez_MetroVision_border", TEXTURE_GROUP_OTHER, true );
 	}
-	else if ( IsNVG() )
+	else if ( IsGameModeEZ2() && IsNVG() )
 	{
 		m_FlashlightTexture.Init( "effects/Ez_MetroVision", TEXTURE_GROUP_OTHER, true );
 	}
-	else if ( m_iFlashLightType == HEADLAMP )
+	else if ( IsGameModeEZ2() && m_iFlashLightType == HEADLAMP )
 	{
 		m_FlashlightTexture.Init( "effects/headlamp001", TEXTURE_GROUP_OTHER, true );
 	}
@@ -131,9 +133,13 @@ CFlashlightEffect::CFlashlightEffect(int nEntIndex)
 	}
 	else
 #endif
-	if (g_pMaterialSystemHardwareConfig->SupportsBorderColor())
+	if ( !IsGameModeHL2() && !IsGameModeHL2R() && g_pMaterialSystemHardwareConfig->SupportsBorderColor() )
 	{
 		m_FlashlightTexture.Init( "effects/flashlight_border", TEXTURE_GROUP_OTHER, true );
+		if ( !m_FlashlightTexture.IsValid() || IsErrorTexture( m_FlashlightTexture ) )
+		{
+			m_FlashlightTexture.Init( "effects/flashlight001", TEXTURE_GROUP_OTHER, true );
+		}
 	}
 	else
 	{
@@ -729,6 +735,10 @@ static ConVar r_muzzleflashlight_firstperson_far( "r_muzzleflashlight_firstperso
 CMuzzleFlashLightEffect::CMuzzleFlashLightEffect()
 {
 	m_FlashlightTexture.Init( r_muzzleflashlighttexture.GetString(), TEXTURE_GROUP_OTHER, true );
+	if ( !m_FlashlightTexture.IsValid() || IsErrorTexture( m_FlashlightTexture ) )
+	{
+		m_FlashlightTexture.Init( "effects/flashlight001", TEXTURE_GROUP_OTHER, true );
+	}
 
 	m_Color[0] = 1.0f;
 	m_Color[1] = 1.0f;
@@ -850,6 +860,10 @@ static ConVar r_rockettraillighttexture( "r_rockettraillighttexture", "effects/m
 CRocketTrailLightEffect::CRocketTrailLightEffect()
 {
 	m_FlashlightTexture.Init( r_rockettraillighttexture.GetString(), TEXTURE_GROUP_OTHER, true );
+	if ( !m_FlashlightTexture.IsValid() || IsErrorTexture( m_FlashlightTexture ) )
+	{
+		m_FlashlightTexture.Init( "effects/flashlight001", TEXTURE_GROUP_OTHER, true );
+	}
 
 	m_Color[0] = 1.0f;
 	m_Color[1] = 0.85f;
@@ -927,6 +941,10 @@ static ConVar r_turretlighttexture( "r_turretlighttexture", "effects/turret_ligh
 CTurretLightEffect::CTurretLightEffect()
 {
 	m_FlashlightTexture.Init( r_turretlighttexture.GetString(), TEXTURE_GROUP_OTHER, true );
+	if ( !m_FlashlightTexture.IsValid() || IsErrorTexture( m_FlashlightTexture ) )
+	{
+		m_FlashlightTexture.Init( "effects/flashlight001", TEXTURE_GROUP_OTHER, true );
+	}
 	m_flBrightnessScale = 1.0f;
 	m_flFarZ = r_turretlightfar.GetFloat();
 	m_flFOV = r_turretlightfov.GetFloat();
@@ -1006,6 +1024,10 @@ static ConVar r_crabsynthlighttexture( "r_crabsynthlighttexture", "effects/crabs
 CCrabSynthLightEffect::CCrabSynthLightEffect()
 {
 	m_FlashlightTexture.Init( r_crabsynthlighttexture.GetString(), TEXTURE_GROUP_OTHER, true );
+	if ( !m_FlashlightTexture.IsValid() || IsErrorTexture( m_FlashlightTexture ) )
+	{
+		m_FlashlightTexture.Init( "effects/flashlight001", TEXTURE_GROUP_OTHER, true );
+	}
 	m_flBrightnessScale = 1.0f;
 
 	m_Color[0] = 1.0f;

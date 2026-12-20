@@ -28,6 +28,7 @@
 
 #ifdef EZ2
 #include "ez2/c_ez2_player.h"
+#include "game_mode_config.h"
 #endif
 
 //-----------------------------------------------------------------------------
@@ -1612,7 +1613,7 @@ static float GetBloomAmount( void )
 		bBloomEnabled = true;
 #ifdef EZ2
 	// NVG enables an exaggerated bloom to discourage usage in bright areas
-	C_EZ2_Player *pEZ2Player = (C_EZ2_Player*)C_BasePlayer::GetLocalPlayer();
+	C_EZ2_Player *pEZ2Player = IsGameModeEZ2() ? (C_EZ2_Player*)C_BasePlayer::GetLocalPlayer() : NULL;
 	bool bNVG = (pEZ2Player && pEZ2Player->IsNVGActive());
 	if ( bNVG )
 		bBloomEnabled = true;

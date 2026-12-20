@@ -1,4 +1,5 @@
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "c_ez2_player.h"
 #include "point_bonusmaps_accessor.h"
 #include "achievementmgr.h"
@@ -71,7 +72,7 @@ void C_EZ2_Player::OnDataChanged( DataUpdateType_t updateType )
 
 	if ( updateType == DATA_UPDATE_DATATABLE_CHANGED )
 	{
-		if ( GetEffects() & EF_DIMLIGHT && m_NVGCCHandle == INVALID_CLIENT_CCHANDLE && IsLocalPlayer() )
+		if ( IsGameModeEZ2() && sv_flashlight_cc_enabled.GetBool() && ( GetEffects() & EF_DIMLIGHT ) && m_NVGCCHandle == INVALID_CLIENT_CCHANDLE && IsLocalPlayer() )
 		{
 			m_NVGCCHandle = g_pColorCorrectionMgr->AddColorCorrection( "cc_nvg", sv_flashlight_cc_filename.GetString() );
 		}
@@ -132,7 +133,7 @@ void C_EZ2_Player::SetCCWeights()
 		pEZ2Player = ToEZ2Player( GetObserverTarget() );
 	}
 
-	if ( pEZ2Player->IsNVGActive() && sv_flashlight_cc_enabled.GetBool() )
+	if ( IsGameModeEZ2() && pEZ2Player->IsNVGActive() && sv_flashlight_cc_enabled.GetBool() )
 	{
 		if ( pEZ2Player->m_NVGCCHandle != INVALID_CLIENT_CCHANDLE )
 		{
@@ -143,6 +144,9 @@ void C_EZ2_Player::SetCCWeights()
 
 bool C_EZ2_Player::IsNVGActive()
 {
+	if ( !IsGameModeEZ2() )
+		return false;
+
 	if ( !(GetEffects() & EF_DIMLIGHT) )
 		return false;
 
@@ -154,6 +158,9 @@ bool C_EZ2_Player::IsNVGActive()
 
 int C_EZ2_Player::GetFlashlightType()
 {
+	if ( !IsGameModeEZ2() )
+		return FLASHLIGHT;
+
 	return m_bUseNVG ? NVG : FLASHLIGHT;
 }
 

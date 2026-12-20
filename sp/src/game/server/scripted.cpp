@@ -23,6 +23,9 @@
 #include "engine/IEngineSound.h"
 #include "animation.h"
 #include "scripted.h"
+#ifdef EZ2
+#include "game_mode_config.h"
+#endif
 #include "entitylist.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -693,7 +696,7 @@ void CAI_ScriptedSequence::StartScript( void )
 	{
 #ifdef EZ
 		// If this target has been displaced, cancel the sequence
-		if ( pTarget->GetSleepState() == AISS_IGNORE_INPUT )
+		if ( IsGameModeEZ2() && pTarget->GetSleepState() == AISS_IGNORE_INPUT )
 		{
 			DevMsg( "Scripted sequence killed by displaced target!\n" );
 			DevMsg( "Sequence: %s\tTarget: %s\n", GetDebugName(), pTarget->GetDebugName() );

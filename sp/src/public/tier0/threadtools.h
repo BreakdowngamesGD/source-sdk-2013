@@ -83,7 +83,21 @@ PLATFORM_INTERFACE bool ReleaseThreadHandle( ThreadHandle_t );
 
 //-----------------------------------------------------------------------------
 
+#ifdef _WIN64
+enum ThreadPriorityEnum_t
+{
+	TP_PRIORITY_DEFAULT = 0,
+	TP_PRIORITY_NORMAL = 0,
+	TP_PRIORITY_HIGH = 1,
+	TP_PRIORITY_LOW = -1,
+	TP_PRIORITY_HIGHEST = 2,
+	TP_PRIORITY_LOWEST = -2,
+};
+extern "C" void __declspec(dllimport) __stdcall Sleep( unsigned long dwMilliseconds );
+inline void ThreadSleep( unsigned duration = 0 ) { ::Sleep( duration ); }
+#else
 PLATFORM_INTERFACE void ThreadSleep(unsigned duration = 0);
+#endif
 PLATFORM_INTERFACE uint ThreadGetCurrentId();
 PLATFORM_INTERFACE ThreadHandle_t ThreadGetCurrentHandle();
 PLATFORM_INTERFACE int ThreadGetPriority( ThreadHandle_t hThread = NULL );
@@ -250,7 +264,11 @@ PLATFORM_INTERFACE int64 ThreadInterlockedIncrement64( int64 volatile * ) NOINLI
 PLATFORM_INTERFACE int64 ThreadInterlockedDecrement64( int64 volatile * ) NOINLINE;
 PLATFORM_INTERFACE int64 ThreadInterlockedCompareExchange64( int64 volatile *, int64 value, int64 comperand ) NOINLINE;
 PLATFORM_INTERFACE int64 ThreadInterlockedExchange64( int64 volatile *, int64 value ) NOINLINE;
+#ifdef _WIN64
+inline int64 ThreadInterlockedExchangeAdd64( int64 volatile *p, int64 value ) { return _InterlockedExchangeAdd64( p, value ); }
+#else
 PLATFORM_INTERFACE int64 ThreadInterlockedExchangeAdd64( int64 volatile *, int64 value ) NOINLINE;
+#endif
 PLATFORM_INTERFACE bool ThreadInterlockedAssignIf64(volatile int64 *pDest, int64 value, int64 comperand ) NOINLINE;
 
 inline unsigned ThreadInterlockedExchangeSubtract( unsigned volatile *p, unsigned value )	{ return ThreadInterlockedExchangeAdd( (long volatile *)p, value ); }
@@ -292,6 +310,10 @@ PLATFORM_INTERFACE void ThreadNotifySyncReleasing(void *p);
 #ifndef __AFXTLS_H__ // not compatible with some Windows headers
 #ifndef NO_THREAD_LOCAL
 
+#ifdef _WIN64
+namespace GenericThreadLocals
+{
+#endif
 class PLATFORM_CLASS CThreadLocalBase
 	{
 public:
@@ -402,6 +424,10 @@ template <class T = intp>
 		bool operator==( const CThreadLocalPtr<T> &p ) const;
 		bool operator!=( const CThreadLocalPtr<T> &p ) const;
 	};
+#ifdef _WIN64
+}
+using namespace GenericThreadLocals;
+#endif
 
 #endif // NO_THREAD_LOCAL
 #endif // !__AFXTLS_H__
@@ -1124,7 +1150,11 @@ public:
 	//-----------------------------------------------------
 
 	// Start thread running  - error if already running
+#ifdef _WIN64
+	virtual bool Start( unsigned nBytesStack = 0, ThreadPriorityEnum_t nPriority = TP_PRIORITY_DEFAULT );
+#else
 	virtual bool Start( unsigned nBytesStack = 0 );
+#endif
 
 	// Returns true if thread has been created and hasn't yet exited
 	bool IsAlive();
@@ -1217,10 +1247,18 @@ protected:
 	// override it and we don't want to change the vtable from the published SDK version.
 	void Cleanup();
 
+#ifdef _WIN64
+	virtual bool WaitForCreateComplete( CThreadEvent *pEvent );
+#else
 	bool WaitForCreateComplete( CThreadEvent *pEvent );
+#endif
 
 	// "Virtual static" facility
+#ifdef _WIN64
+	typedef unsigned long (__stdcall *ThreadProc_t)( void * );
+#else
 	typedef unsigned (__stdcall *ThreadProc_t)( void * );
+#endif
 	virtual ThreadProc_t GetThreadProc();
 	virtual bool IsThreadRunning();
 
@@ -1323,7 +1361,11 @@ public:
 	//-----------------------------------------------------
 
 	// Master: Signal the thread, and block for a response
+#ifdef _WIN64
+	int CallWorker( unsigned, unsigned timeout = TT_INFINITE, bool fBoostWorkerPriorityToMaster = true );
+#else
 	int CallWorker( unsigned, unsigned timeout = TT_INFINITE, bool fBoostWorkerPriorityToMaster = true, CFunctor *pParamFunctor = NULL );
+#endif
 
 	// Worker: Signal the thread, and block for a response
 	int CallMaster( unsigned, unsigned timeout = TT_INFINITE );

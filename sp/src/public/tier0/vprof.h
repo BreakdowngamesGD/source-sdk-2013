@@ -14,8 +14,8 @@
 #include "tier0/threadtools.h"
 #include "tier0/vprof_telemetry.h"
 
-// VProf is enabled by default in all configurations -except- X360 Retail.
-#if !( defined( _X360 ) && defined( _CERT ) )
+// VProf is enabled by default in all configurations -except- X360 Retail (and x64 engine-core builds).
+#if !( defined( _X360 ) && defined( _CERT ) ) && !defined( _WIN64 )
 #define VPROF_ENABLED
 #endif
 

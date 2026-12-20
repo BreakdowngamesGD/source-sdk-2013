@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "decals.h"
 #include "explode.h"
+#include "game_mode_config.h"
 #include "ai_basenpc.h"
 #include "IEffects.h"
 #include "vstdlib/random.h"
@@ -189,10 +190,13 @@ void CEnvExplosion::Precache( void )
 	}
 
 #ifdef EZ
-	// TODO: Shared global place to put this?
-	PrecacheParticleSystem( "ExplosionCore" );
-	PrecacheParticleSystem( "ExplosionEmbers" );
-	PrecacheParticleSystem( "ExplosionFlash" );
+	if ( !IsGameModeHL2() )
+	{
+		// TODO: Shared global place to put this?
+		PrecacheParticleSystem( "ExplosionCore" );
+		PrecacheParticleSystem( "ExplosionEmbers" );
+		PrecacheParticleSystem( "ExplosionFlash" );
+	}
 #endif
 }
 

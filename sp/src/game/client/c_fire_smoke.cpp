@@ -5,6 +5,7 @@
 // $NoKeywords: $
 //=============================================================================//
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "iviewrender.h"
 #include "clienteffectprecachesystem.h"
 #include "studio.h"
@@ -322,6 +323,8 @@ void C_EntityFlame::UpdateOnRemove( void )
 	BaseClass::UpdateOnRemove();
 }
 
+static ConVar r_classic_fire( "r_classic_fire", "0", FCVAR_ARCHIVE, "Use classic 2004 Half-Life 2 fire effects where Episode-era overrides exist (hl2/hl2r)." );
+
 void C_EntityFlame::CreateEffect( void )
 {
 	if ( m_hEffect )
@@ -335,7 +338,14 @@ void C_EntityFlame::CreateEffect( void )
 #ifdef TF_CLIENT_DLL
 	m_hEffect = ParticleProp()->Create( "burningplayer_red", PATTACH_ABSORIGIN_FOLLOW );
 #else
-	m_hEffect = ParticleProp()->Create( "burning_character", PATTACH_ABSORIGIN_FOLLOW );
+	const char *pszFireEffect = ( ( IsGameModeHL2() || IsGameModeHL2R() ) && r_classic_fire.GetBool() )
+		? "env_fire_medium"
+		: "burning_character";
+	m_hEffect = ParticleProp()->Create( pszFireEffect, PATTACH_ABSORIGIN_FOLLOW );
+	if ( !m_hEffect && Q_stricmp( pszFireEffect, "burning_character" ) != 0 )
+	{
+		m_hEffect = ParticleProp()->Create( "burning_character", PATTACH_ABSORIGIN_FOLLOW );
+	}
 #endif
 
 	if ( m_hEffect )

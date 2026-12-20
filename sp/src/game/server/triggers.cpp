@@ -1476,6 +1476,7 @@ public:
 private:
 	void TouchChangeLevel( CBaseEntity *pOther );
 	void ChangeLevelNow( CBaseEntity *pActivator );
+	void PreloadProximityThink( void );
 
 	void InputChangeLevel( inputdata_t &inputdata );
 
@@ -1507,6 +1508,7 @@ private:
 	char m_szMapName[cchMapNameMost];		// trigger_changelevel only:  next map
 	char m_szLandmarkName[cchMapNameMost];		// trigger_changelevel only:  landmark on next map
 	bool m_bTouched;
+	bool m_bPreloadQueued;
 
 	// Outputs
 	COutputEvent m_OnChangeLevel;
@@ -1516,7 +1518,11 @@ private:
 LINK_ENTITY_TO_CLASS( trigger_changelevel, CChangeLevel );
 
 // Global Savedata for changelevel trigger
+static ConVar sv_changelevel_preload( "sv_changelevel_preload", "1", FCVAR_ARCHIVE, "Asynchronously preload the next map when approaching a trigger_changelevel landmark." );
+static ConVar sv_changelevel_preload_dist( "sv_changelevel_preload_dist", "1536", FCVAR_ARCHIVE, "Distance (units) from a trigger_changelevel landmark to begin background preloading." );
+
 BEGIN_DATADESC( CChangeLevel )
+	DEFINE_THINKFUNC( PreloadProximityThink ),
 
 	DEFINE_AUTO_ARRAY( m_szMapName, FIELD_CHARACTER ),
 	DEFINE_AUTO_ARRAY( m_szLandmarkName, FIELD_CHARACTER ),
@@ -1608,6 +1614,7 @@ void CChangeLevel::Spawn( void )
 		Msg( "trigger_changelevel to %s doesn't have a landmark", m_szMapName );
 	}
 
+	m_bPreloadQueued = false;
 	InitTrigger();
 	
 	if ( !HasSpawnFlags(SF_CHANGELEVEL_NOTOUCH) )
@@ -1654,6 +1661,40 @@ void CChangeLevel::Activate( void )
 	}
 
 	m_bTouched = false;
+
+	if ( sv_changelevel_preload.GetBool() && m_szMapName[0] && !HasSpawnFlags( SF_CHANGELEVEL_CHAPTER ) )
+	{
+		m_bPreloadQueued = false;
+		SetContextThink( &CChangeLevel::PreloadProximityThink, gpGlobals->curtime + 1.0f, "ChangeLevelPreloadThink" );
+	}
+}
+
+void CChangeLevel::PreloadProximityThink( void )
+{
+	if ( m_bPreloadQueued || !sv_changelevel_preload.GetBool() || !m_szMapName[0] )
+	{
+		SetContextThink( NULL, 0, "ChangeLevelPreloadThink" );
+		return;
+	}
+
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	if ( pPlayer )
+	{
+		CBaseEntity *pLandmark = FindLandmark( m_szLandmarkName );
+		Vector vecTarget = pLandmark ? pLandmark->GetAbsOrigin() : WorldSpaceCenter();
+		float flDistSqr = pPlayer->GetAbsOrigin().DistToSqr( vecTarget );
+		float flTriggerDist = sv_changelevel_preload_dist.GetFloat();
+		if ( flDistSqr <= ( flTriggerDist * flTriggerDist ) )
+		{
+			m_bPreloadQueued = true;
+			DevMsg( "[ChangeLevel][Breadcrumb] Queuing preload_next_map '%s' (dist=%.1f)\n", m_szMapName, sqrtf( flDistSqr ) );
+			engine->ServerCommand( UTIL_VarArgs( "preload_next_map %s\n", m_szMapName ) );
+			SetContextThink( NULL, 0, "ChangeLevelPreloadThink" );
+			return;
+		}
+	}
+
+	SetContextThink( &CChangeLevel::PreloadProximityThink, gpGlobals->curtime + 0.5f, "ChangeLevelPreloadThink" );
 }
 
 

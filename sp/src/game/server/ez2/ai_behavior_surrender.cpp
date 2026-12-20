@@ -7,6 +7,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "ai_motor.h"
 #include "ai_behavior_surrender.h"
 #include "ai_hint.h"
@@ -780,6 +781,9 @@ bool CAI_SurrenderBehavior::IsInterruptable( void )
 //-----------------------------------------------------------------------------
 bool CAI_SurrenderBehavior::CanSurrender()
 {
+	if ( !IsGameModeEZ2() || !GetOuter() )
+		return false;
+
 	if (!m_bCanSurrender)
 		return false;
 

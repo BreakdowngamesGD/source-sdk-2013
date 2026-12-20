@@ -64,6 +64,7 @@
 #ifdef EZ2
 #include "ez2/ez2_player.h"
 #include "CRagdollMagnet.h"
+#include "game_mode_config.h"
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -1390,7 +1391,7 @@ void CHL2_Player::StartAdmireGlovesAnimation( void )
 #ifndef EZ2
 		vm->SetWeaponModel( "models/weapons/v_hands.mdl", NULL );
 #else
-		vm->SetWeaponModel( sv_player_hands_modelname.GetString(), NULL );		
+		vm->SetWeaponModel( IsGameModeEZ2() ? sv_player_hands_modelname.GetString() : "models/weapons/v_hands.mdl", NULL );
 #endif
 
 
@@ -2920,8 +2921,8 @@ void CHL2_Player::FlashlightTurnOn( void )
 #endif
 
 #ifdef EZ
-	// If Bad Cop is in a vehicle, don't use NVG!
-	if (IsInAVehicle())
+	// If Bad Cop is in a vehicle, don't use NVG! (EZ2 only)
+	if ( IsGameModeEZ2() && IsInAVehicle() )
 	{
 		return;
 	}
@@ -2930,7 +2931,7 @@ void CHL2_Player::FlashlightTurnOn( void )
 	AddEffects( EF_DIMLIGHT );
 
 #ifdef EZ
-	if ( IsNVGEnabled() )
+	if ( IsGameModeEZ2() && IsNVGEnabled() )
 		EmitSound( "EZ2Player.NVGOn" );
 	else
 #endif
@@ -2955,7 +2956,7 @@ void CHL2_Player::FlashlightTurnOff( void )
 	RemoveEffects( EF_DIMLIGHT );
 
 #ifdef EZ
-	if ( IsNVGEnabled() )
+	if ( IsGameModeEZ2() && IsNVGEnabled() )
 		EmitSound( "EZ2Player.NVGOff" );
 	else
 #endif
@@ -4803,6 +4804,9 @@ void CHL2_Player::PlayUseDenySound()
 void CHL2_Player::HandleKickAttack()
 {
 	if ( !sv_player_kick_attack_enabled.GetBool() && !IsInAVehicle() )
+		return;
+
+	if ( IsKickDisabledOnCurrentMap( STRING( gpGlobals->mapname ) ) )
 		return;
 
 	// Door kick!

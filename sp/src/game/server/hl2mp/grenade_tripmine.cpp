@@ -9,6 +9,7 @@
 #include "beam_shared.h"
 #include "shake.h"
 #include "grenade_tripmine.h"
+#include "game_mode_config.h"
 #include "vstdlib/random.h"
 #include "engine/IEngineSound.h"
 #include "explode.h"
@@ -205,12 +206,15 @@ void CTripmineGrenade::Precache( void )
 	PrecacheScriptSound( "TripmineGrenade.Activate" );
 
 #ifdef EZ2
-	PrecacheScriptSound( "TripmineGrenade.DelayedDetonate" );
+	if ( !IsGameModeHL2() )
+	{
+		PrecacheScriptSound( "TripmineGrenade.DelayedDetonate" );
 
-	PrecacheParticleSystem( "tripmine_flash_activate" );
-	PrecacheParticleSystem( "tripmine_flash_detonate" );
+		PrecacheParticleSystem( "tripmine_flash_activate" );
+		PrecacheParticleSystem( "tripmine_flash_detonate" );
 
-	PrecacheModel( TRIPMINE_SPRITE );
+		PrecacheModel( TRIPMINE_SPRITE );
+	}
 #endif
 }
 

@@ -65,7 +65,13 @@ typedef uint64 VertexFormat_t;
 
 // NOTE NOTE NOTE!!!!  If you up this, grep for "NEW_INTERFACE" to see if there is anything
 // waiting to be enabled during an interface revision.
+#ifdef _WIN64
+#define MATERIAL_SYSTEM_INTERFACE_VERSION "VMaterialSystem081"
+class ITextureCompositor;
+class IAsyncTextureOperationReceiver;
+#else
 #define MATERIAL_SYSTEM_INTERFACE_VERSION "VMaterialSystem080"
+#endif
 
 #ifdef POSIX
 #define ABSOLUTE_MINIMUM_DXLEVEL 90
@@ -482,6 +488,7 @@ struct FlashlightState_t
 	float m_flShadowAtten;
 	int   m_nShadowQuality;
 
+#ifndef _WIN64
 #ifdef ASW_PROJECTED_TEXTURES
 	bool  m_bOrtho;
 	float m_fOrthoLeft;
@@ -496,6 +503,7 @@ struct FlashlightState_t
 
 #ifdef MAPBASE
 	bool m_bAlwaysDraw;
+#endif
 #endif
 
 	// Getters for scissor members
@@ -514,6 +522,25 @@ private:
 	int m_nTop;
 	int m_nRight;
 	int m_nBottom;
+
+#ifdef _WIN64
+public:
+#ifdef ASW_PROJECTED_TEXTURES
+	bool  m_bOrtho;
+	float m_fOrthoLeft;
+	float m_fOrthoRight;
+	float m_fOrthoTop;
+	float m_fOrthoBottom;
+
+	float m_FarZAtten;
+	float m_fBrightnessScale;
+	bool m_bGlobalLight;
+#endif
+
+#ifdef MAPBASE
+	bool m_bAlwaysDraw;
+#endif
+#endif
 };
 
 //-----------------------------------------------------------------------------
@@ -822,6 +849,11 @@ public:
 	// Material and texture management
 	//---------------------------------------------------------
 
+#ifdef _WIN64
+	virtual void				SuspendTextureStreaming( ) = 0;
+	virtual void				ResumeTextureStreaming( ) = 0;
+#endif
+
 	// uncache all materials. .  good for forcing reload of materials.
 	virtual void				UncacheAllMaterials( ) = 0;
 
@@ -1077,6 +1109,16 @@ public:
 
 	// returns the display device name that matches the adapter index we were started with
 	virtual char *GetDisplayDeviceName() const = 0;
+
+#ifdef _WIN64
+	virtual ITexture*			CreateTextureFromBits(int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits) = 0;
+	virtual void				OverrideRenderTargetAllocation( bool rtAlloc ) = 0;
+	virtual ITextureCompositor*	NewTextureCompositor( int w, int h, const char* pCompositeName, int nTeamNum, uint64 randomSeed, KeyValues* stageDesc, uint32 texCompositeCreateFlags = 0 ) = 0;
+	virtual void				AsyncFindTexture( const char* pFilename, const char *pTextureGroupName, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs, bool bComplain = true, int nAdditionalCreationFlags = 0 ) = 0;
+	virtual ITexture*			CreateNamedTextureFromBitsEx( const char* pName, const char *pTextureGroupName, int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits, int nFlags ) = 0;
+	virtual bool				AddTextureCompositorTemplate( const char* pName, KeyValues* pTmplDesc, int nTexCompositeTemplateFlags = 0 ) = 0;
+	virtual bool				VerifyTextureCompositorTemplates( ) = 0;
+#endif
 };
 
 

@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "ai_motor.h"
 #include "ai_behavior_rappel.h"
+#include "game_mode_config.h"
 #include "beam_shared.h"
 #include "rope.h"
 #include "eventqueue.h"
@@ -126,7 +127,7 @@ bool CAI_RappelBehavior::KeyValue( const char *szKeyName, const char *szValue )
 void CAI_RappelBehavior::Precache()
 {
 #ifdef MAPBASE
-	CBaseEntity::PrecacheModel( "cable/cable_rappel.vmt" );
+	CBaseEntity::PrecacheModel( IsGameModeHL2() ? "cable/cable.vmt" : "cable/cable_rappel.vmt" );
 #endif
 	CBaseEntity::PrecacheModel( "cable/cable.vmt" );
 }
@@ -397,7 +398,7 @@ void CAI_RappelBehavior::CreateZipline()
 		{
 			CBeam *pBeam;
 #ifdef MAPBASE
-			pBeam = CBeam::BeamCreate( "cable/cable_rappel.vmt", 1 );
+			pBeam = CBeam::BeamCreate( IsGameModeHL2() ? "cable/cable.vmt" : "cable/cable_rappel.vmt", 1 );
 #else
 			pBeam = CBeam::BeamCreate( "cable/cable.vmt", 1 );
 #endif

@@ -45,6 +45,7 @@
 #include "vguicenterprint.h"
 #include "iviewrender_beams.h"
 #include "tier0/vprof.h"
+#include "game_mode_config.h"
 #include "engine/IEngineTrace.h"
 #include "engine/ivmodelinfo.h"
 #include "physics.h"
@@ -944,8 +945,12 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 #endif
 
 #ifdef EZ2
-	// For now, always use GamepadUI (overridden by -nogamepadui)
-	CommandLine()->AppendParm( "-gamepadui", NULL );
+	InitGameModeConfig( (IFileSystem *)appSystemFactory( FILESYSTEM_INTERFACE_VERSION, NULL ) );
+	// Only force GamepadUI in EZ2 mode (overridden by -nogamepadui)
+	if ( IsGameModeEZ2() )
+	{
+		CommandLine()->AppendParm( "-gamepadui", NULL );
+	}
 #endif
 
 	// We aren't happy unless we get all of our interfaces.

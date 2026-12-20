@@ -8611,4 +8611,14 @@ int VguiPanelNavigateSortedChildButtonList( void *pSortedPanels, int nDir )
 	return -1;
 }
 
+#ifdef _WIN64
+void Panel::OnMouseMismatchedRelease( MouseCode code, Panel* pPressedPanel )
+{
+}
+
+void Panel::OnChildSettingsApplied( KeyValues *pInResourceData, Panel *pChild )
+{
+}
+#endif
+
 }

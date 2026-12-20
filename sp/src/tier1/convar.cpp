@@ -962,6 +962,13 @@ void ConVar::Create( const char *pName, const char *pDefaultValue, int flags /*=
 	m_fMinVal = fMin;
 	m_bHasMax = bMax;
 	m_fMaxVal = fMax;
+#ifdef _WIN64
+	m_bHasCompMin = false;
+	m_fCompMinVal = 0.0f;
+	m_bHasCompMax = false;
+	m_fCompMaxVal = 0.0f;
+	m_bCompetitiveRestrictions = false;
+#endif
 	
 	m_fnChangeCallback = callback;
 

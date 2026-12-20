@@ -7,6 +7,7 @@
 
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "c_prop_vehicle.h"
 #include "hud.h"		
 #include <vgui_controls/Controls.h>
@@ -209,6 +210,20 @@ void C_PropVehicleDriveable::GetVehicleViewPosition( int nRole, Vector *pAbsOrig
 								m_vecEyeExitEndpoint, 
 								&m_ViewSmoothingData,
 								pFOV );
+
+	// HL2 20th Anniversary: prevent vehicle interior clipping at high FOV (90..120)
+	if ( ( IsGameModeHL2() || IsGameModeHL2R() ) && pAbsOrigin && pAbsAngles && !m_bEnterAnimOn && !m_bExitAnimOn )
+	{
+		static ConVarRef s_fovDesired( "fov_desired" );
+		float flFov = pFOV ? *pFOV : ( s_fovDesired.IsValid() ? s_fovDesired.GetFloat() : 75.0f );
+		if ( flFov > 90.0f )
+		{
+			float flExtra = clamp( ( flFov - 90.0f ) / 30.0f, 0.0f, 1.0f );
+			Vector vecForward;
+			AngleVectors( *pAbsAngles, &vecForward );
+			*pAbsOrigin += vecForward * ( 4.0f * flExtra );
+		}
+	}
 }
 
 
@@ -218,7 +233,16 @@ void C_PropVehicleDriveable::GetVehicleViewPosition( int nRole, Vector *pAbsOrig
 void C_PropVehicleDriveable::GetVehicleClipPlanes( float &flZNear, float &flZFar ) const
 {
 	// FIXME: Need something a better long-term, this fixes the buggy.
-	flZNear = 6;
+	if ( IsGameModeHL2() || IsGameModeHL2R() )
+	{
+		static ConVarRef s_fovDesired( "fov_desired" );
+		float flFov = s_fovDesired.IsValid() ? s_fovDesired.GetFloat() : 75.0f;
+		flZNear = ( flFov > 90.0f ) ? 3.0f : 6.0f;
+	}
+	else
+	{
+		flZNear = 6;
+	}
 }
 
 	

@@ -2623,7 +2623,7 @@ inline ShadowType_t CClientShadowMgr::GetActualShadowCastType( IClientRenderable
 class CShadowLeafEnum : public ISpatialLeafEnumerator
 {
 public:
-	bool EnumerateLeaf( int leaf, int context )
+	bool EnumerateLeaf( int leaf, intp context )
 	{
 		m_LeafList.AddToTail( leaf );
 		return true;
@@ -4294,9 +4294,9 @@ int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, i
 
 		// FIXME: Could do other sorts of culling here, such as frustum-frustum test, distance etc.
 		// If it's not in the view frustum, move on
-#ifdef MAPBASE
+#if defined(MAPBASE) && !defined(_WIN64)
 		if ( !flashlightState.m_bAlwaysDraw && !flashlightState.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
-#elif ASW_PROJECTED_TEXTURES
+#elif defined(ASW_PROJECTED_TEXTURES) && !defined(_WIN64)
 		if ( !flashlightState.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
 #else
 		if ( R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
@@ -4503,7 +4503,7 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 #endif
 
 		// Copy flashlight parameters
-#ifdef ASW_PROJECTED_TEXTURES
+#if defined(ASW_PROJECTED_TEXTURES) && !defined(_WIN64)
 		if ( !flashlightState.m_bOrtho )
 		{
 			shadowView.m_bOrtho = false;
@@ -4525,6 +4525,10 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 #endif
 		}
 
+		shadowView.m_bDoBloomAndToneMapping = false;
+#elif defined(_WIN64)
+		shadowView.m_bOrtho = false;
+		shadowView.m_flAspectRatio = (flashlightState.m_fHorizontalFOVDegrees / flashlightState.m_fVerticalFOVDegrees);
 		shadowView.m_bDoBloomAndToneMapping = false;
 #else
 		const FlashlightState_t& flashlightState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );

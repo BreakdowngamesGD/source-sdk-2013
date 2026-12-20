@@ -9,6 +9,9 @@
 #include "hl2_gamerules.h"
 #include "ammodef.h"
 #include "hl2_shareddefs.h"
+#ifdef EZ2
+#include "game_mode_config.h"
+#endif
 
 #ifdef CLIENT_DLL
 
@@ -2191,6 +2194,65 @@ ConVar  alyx_darkness_force( "alyx_darkness_force", "0", FCVAR_CHEAT | FCVAR_REP
 		CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_HUSK,			CLASS_COMBINE_NEMESIS,	D_HT, 0 );
 		CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_HUSK,			CLASS_ARBEIT_TECH,		D_NU, 0 );
 		CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_HUSK,			CLASS_COMBINE_HUSK,		D_NU, 0 );
+#endif
+
+#ifdef EZ2
+		// In "hl2" and "hl2r" modes, overlay stock HL2 relationships on top of the
+		// EZ2 table so player allyships/enemies match Half-Life 2 while EZ2 NPCs
+		// remain integrated with valid relationships in hl2r.
+		if ( !IsGameModeEZ2() )
+		{
+			// CLASS_BULLSQUID
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_BULLSQUID,			CLASS_ANTLION,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_BULLSQUID,			CLASS_BARNACLE,			D_FR, 0 );
+
+			// CLASS_CITIZEN_PASSIVE
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_CITIZEN_PASSIVE,	CLASS_COMBINE_HUNTER,	D_FR, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_CITIZEN_PASSIVE,	CLASS_MANHACK,			D_FR, 0 );
+
+			// CLASS_CITIZEN_REBEL
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_CITIZEN_REBEL,		CLASS_PLAYER,			D_NU, 0 );
+
+			// Combine factions vs CLASS_PLAYER (stock HL2: hostile to Gordon Freeman)
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE,			CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_GUNSHIP,	CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_HUNTER,		CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_COMBINE_HUNTER,		CLASS_CITIZEN_PASSIVE,	D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_CONSCRIPT,			CLASS_PLAYER,			D_NU, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_MANHACK,			CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_MANHACK,			CLASS_CITIZEN_PASSIVE,	D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_MANHACK,			CLASS_COMBINE,			D_NU, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_METROPOLICE,		CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_MILITARY,			CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_SCANNER,			CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_STALKER,			CLASS_PLAYER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PROTOSNIPER,		CLASS_PLAYER,			D_HT, 0 );
+
+			// Resistance / Allies vs CLASS_PLAYER (stock HL2: friendly to Gordon Freeman)
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER_ALLY,		CLASS_PLAYER,			D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER_ALLY_VITAL,	CLASS_PLAYER,			D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_VORTIGAUNT,			CLASS_PLAYER,			D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_HACKED_ROLLERMINE,	CLASS_PLAYER,			D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_HACKED_ROLLERMINE,	CLASS_MANHACK,			D_NU, 0 );
+
+			// CLASS_PLAYER vs stock HL2 classes
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_CITIZEN_PASSIVE,	D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_CITIZEN_REBEL,	D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_COMBINE,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_COMBINE_GUNSHIP,	D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_COMBINE_HUNTER,	D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_CONSCRIPT,		D_NU, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_MANHACK,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_METROPOLICE,		D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_MILITARY,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_SCANNER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_STALKER,			D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_VORTIGAUNT,		D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_PROTOSNIPER,		D_HT, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_PLAYER_ALLY,		D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_PLAYER_ALLY_VITAL,D_LI, 0 );
+			CBaseCombatCharacter::SetDefaultRelationship( CLASS_PLAYER,				CLASS_HACKED_ROLLERMINE,D_LI, 0 );
+		}
 #endif
 
 	}

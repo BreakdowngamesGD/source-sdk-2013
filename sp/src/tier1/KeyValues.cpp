@@ -38,8 +38,13 @@
 static const char * s_LastFileLoadingFrom = "unknown"; // just needed for error messages
 
 // Statics for the growable string table
+#ifdef _WIN64
+intp (*KeyValues::s_pfGetSymbolForString)( const char *name, bool bCreate ) = &KeyValues::GetSymbolForStringClassic;
+const char *(*KeyValues::s_pfGetStringForSymbol)( intp symbol ) = &KeyValues::GetStringForSymbolClassic;
+#else
 int (*KeyValues::s_pfGetSymbolForString)( const char *name, bool bCreate ) = &KeyValues::GetSymbolForStringClassic;
 const char *(*KeyValues::s_pfGetStringForSymbol)( int symbol ) = &KeyValues::GetStringForSymbolClassic;
+#endif
 CKeyValuesGrowableStringTable *KeyValues::s_pGrowableStringTable = NULL;
 
 #define KEYVALUES_TOKEN_SIZE	4096
@@ -338,6 +343,27 @@ void KeyValues::SetUseGrowableStringTable( bool bUseGrowableTable )
 // Purpose: Bodys of the function pointers used for interacting with the key
 //	name string table
 //-----------------------------------------------------------------------------
+#ifdef _WIN64
+intp KeyValues::GetSymbolForStringClassic( const char *name, bool bCreate )
+{
+	return KeyValuesSystem()->GetSymbolForString( name, bCreate );
+}
+
+const char *KeyValues::GetStringForSymbolClassic( intp symbol )
+{
+	return KeyValuesSystem()->GetStringForSymbol( symbol );
+}
+
+intp KeyValues::GetSymbolForStringGrowable( const char *name, bool bCreate )
+{
+	return s_pGrowableStringTable->GetSymbolForString( name, bCreate );
+}
+
+const char *KeyValues::GetStringForSymbolGrowable( intp symbol )
+{
+	return s_pGrowableStringTable->GetStringForSymbol( (int)symbol );
+}
+#else
 int KeyValues::GetSymbolForStringClassic( const char *name, bool bCreate )
 {
 	return KeyValuesSystem()->GetSymbolForString( name, bCreate );
@@ -357,6 +383,7 @@ const char *KeyValues::GetStringForSymbolGrowable( int symbol )
 {
 	return s_pGrowableStringTable->GetStringForSymbol( symbol );
 }
+#endif
 
 
 
@@ -2088,6 +2115,28 @@ bool EvaluateConditional( const char *str )
 #ifdef STEAM_INPUT
 	if ( Q_stristr( str, "$DECK" ) )
 		return IsDeck() ^ bNot;
+#else
+	if ( Q_stristr( str, "$DECK" ) )
+	{
+		static int s_nSteamDeckCached = -1;
+		if ( s_nSteamDeckCached == -1 )
+		{
+			if ( CommandLine()->CheckParm( "-nogamepadui" ) != 0 )
+			{
+				s_nSteamDeckCached = 0;
+			}
+			else if ( CommandLine()->CheckParm( "-gamepadui" ) != 0 )
+			{
+				s_nSteamDeckCached = 1;
+			}
+			else
+			{
+				const char *deck = getenv( "SteamDeck" );
+				s_nSteamDeckCached = ( deck && *deck && atoi( deck ) != 0 ) ? 1 : 0;
+			}
+		}
+		return ( s_nSteamDeckCached != 0 ) ^ bNot;
+	}
 #endif
 
 #ifdef MAPBASE

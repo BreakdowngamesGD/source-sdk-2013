@@ -40,6 +40,7 @@
 #ifdef EZ2
 #include "ez2/ez2_player.h"
 #include "npc_combine.h"
+#include "game_mode_config.h"
 #endif
 
 #include "ai_squad.h"
@@ -551,7 +552,10 @@ bool CNPC_Citizen::CreateBehaviors()
 	AddBehavior( &m_FuncTankBehavior );
 #endif
 #ifdef EZ2
-	AddBehavior( &m_SurrenderBehavior );
+	if ( IsGameModeEZ2() )
+	{
+		AddBehavior( &m_SurrenderBehavior );
+	}
 #endif
 	
 	return true;

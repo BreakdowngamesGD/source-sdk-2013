@@ -115,7 +115,11 @@ public:
 	void SetName( const char *setName);
 
 	// gets the name as a unique int
+#ifdef _WIN64
+	intp GetNameSymbol() const { return m_iKeyName; }
+#else
 	int GetNameSymbol() const { return m_iKeyName; }
+#endif
 
 	// File access. Set UsesEscapeSequences true, if resource file/buffer uses Escape Sequences (eg \n, \t)
 	void UsesEscapeSequences(bool state); // default false
@@ -302,7 +306,11 @@ private:
 	void FreeAllocatedValue();
 	void AllocateValueBlock(int size);
 
+#ifdef _WIN64
+	intp m_iKeyName;	// keyname is a symbol defined in KeyValuesSystem
+#else
 	int m_iKeyName;	// keyname is a symbol defined in KeyValuesSystem
+#endif
 
 	// These are needed out of the union because the API returns string pointers
 	char *m_sValue;
@@ -329,12 +337,29 @@ private:
 private:
 	// Statics to implement the optional growable string table
 	// Function pointers that will determine which mode we are in
+#ifdef _WIN64
+	static intp (*s_pfGetSymbolForString)( const char *name, bool bCreate );
+	static const char *(*s_pfGetStringForSymbol)( intp symbol );
+#else
 	static int (*s_pfGetSymbolForString)( const char *name, bool bCreate );
 	static const char *(*s_pfGetStringForSymbol)( int symbol );
+#endif
 	static CKeyValuesGrowableStringTable *s_pGrowableStringTable;
 
 public:
 	// Functions that invoke the default behavior
+#ifdef _WIN64
+	static intp GetSymbolForStringClassic( const char *name, bool bCreate = true );
+	static const char *GetStringForSymbolClassic( intp symbol );
+	
+	// Functions that use the growable string table
+	static intp GetSymbolForStringGrowable( const char *name, bool bCreate = true );
+	static const char *GetStringForSymbolGrowable( intp symbol );
+
+	// Functions to get external access to whichever of the above functions we're going to call.
+	static intp CallGetSymbolForString( const char *name, bool bCreate = true ) { return s_pfGetSymbolForString( name, bCreate ); }
+	static const char *CallGetStringForSymbol( intp symbol ) { return s_pfGetStringForSymbol( symbol ); }
+#else
 	static int GetSymbolForStringClassic( const char *name, bool bCreate = true );
 	static const char *GetStringForSymbolClassic( int symbol );
 	
@@ -345,6 +370,7 @@ public:
 	// Functions to get external access to whichever of the above functions we're going to call.
 	static int CallGetSymbolForString( const char *name, bool bCreate = true ) { return s_pfGetSymbolForString( name, bCreate ); }
 	static const char *CallGetStringForSymbol( int symbol ) { return s_pfGetStringForSymbol( symbol ); }
+#endif
 };
 
 typedef KeyValues::AutoDelete KeyValuesAD;

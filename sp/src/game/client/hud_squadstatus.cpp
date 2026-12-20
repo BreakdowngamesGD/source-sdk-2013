@@ -5,6 +5,9 @@
 //=============================================================================//
 
 #include "cbase.h"
+#ifdef EZ2
+#include "game_mode_config.h"
+#endif
 #include "hud.h"
 #include "hudelement.h"
 #include "hud_macros.h"
@@ -145,8 +148,11 @@ void CHudSquadStatus::OnThink( void )
 		g_pClientMode->GetViewportAnimationController()->RunAnimationCommand( this, "alpha", 255.0f, 0.0f, 0.4f, AnimationController::INTERPOLATOR_LINEAR);
 
 #ifdef EZ2
-		// Run this sequence as well (for SLAM indicator)
-		g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( "SquadHasMembers" );
+		if ( IsGameModeEZ2() )
+		{
+			// Run this sequence as well (for SLAM indicator)
+			g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( "SquadHasMembers" );
+		}
 #endif
 	}
 	else
@@ -155,8 +161,11 @@ void CHudSquadStatus::OnThink( void )
 		g_pClientMode->GetViewportAnimationController()->RunAnimationCommand( this, "alpha", 0.0f, 0.0f, 0.4f, AnimationController::INTERPOLATOR_LINEAR );
 
 #ifdef EZ2
-		// Run this sequence as well (for SLAM indicator)
-		g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( "SquadDoesNotHaveMembers" );
+		if ( IsGameModeEZ2() )
+		{
+			// Run this sequence as well (for SLAM indicator)
+			g_pClientMode->GetViewportAnimationController()->StartAnimationSequence( "SquadDoesNotHaveMembers" );
+		}
 #endif
 	}
 

@@ -6,6 +6,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "clienteffectprecachesystem.h"
 #include "fx_sparks.h"
 #include "iefx.h"
@@ -502,20 +503,27 @@ DECLARE_CLIENT_EFFECT( "bloodspray", BloodSprayCallback );
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+static ConVar r_classic_blood( "r_classic_blood", "0", FCVAR_ARCHIVE, "Use classic 2004 Half-Life 2 blood impact effects instead of Episode-era particles (hl2/hl2r)." );
+
 void BloodImpactCallback( const CEffectData & data )
 {
 	bool bFoundBlood = false;
 
+	bool bUseClassicBlood = ( IsGameModeHL2() || IsGameModeHL2R() ) && r_classic_blood.GetBool();
+
 	// Find which sort of blood we are
-	for ( int i = 0; i < ARRAYSIZE( bloodCallbacks ); i++ )
+	if ( !bUseClassicBlood )
 	{
-		if ( bloodCallbacks[i].nColor == data.m_nColor )
+		for ( int i = 0; i < ARRAYSIZE( bloodCallbacks ); i++ )
 		{
-			QAngle	vecAngles;
-			VectorAngles( -data.m_vNormal, vecAngles );
-			DispatchParticleEffect( bloodCallbacks[i].lpszParticleSystemName, data.m_vOrigin, vecAngles );
-			bFoundBlood = true;
-			break;
+			if ( bloodCallbacks[i].nColor == data.m_nColor )
+			{
+				QAngle	vecAngles;
+				VectorAngles( -data.m_vNormal, vecAngles );
+				DispatchParticleEffect( bloodCallbacks[i].lpszParticleSystemName, data.m_vOrigin, vecAngles );
+				bFoundBlood = true;
+				break;
+			}
 		}
 	}
 

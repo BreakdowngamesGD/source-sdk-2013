@@ -40,6 +40,7 @@
 #include "physics_collisionevent.h"
 #ifdef EZ
 #include "hl2_player.h"
+#include "game_mode_config.h"
 #endif
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -225,7 +226,7 @@ public:
 
 #ifdef EZ
 	// Blixibon - Crude rollermine commanding
-	bool	IsCommandable() { return HasSpawnFlags(SF_ROLLERMINE_FOLLOW_PLAYER); }
+	bool	IsCommandable() { return IsGameModeEZ2() && HasSpawnFlags(SF_ROLLERMINE_FOLLOW_PLAYER); }
 
 	// Why would rollermines become server ragdolls!?
 	bool    CanBecomeServerRagdoll() { return false; }

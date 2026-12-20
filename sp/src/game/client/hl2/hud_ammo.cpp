@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "hud.h"
 #include "hudelement.h"
 #include "hud_macros.h"
@@ -155,8 +156,8 @@ void CHudAmmo::UpdatePlayerAmmo( C_BasePlayer *player )
 		ammo2 = player->GetAmmoCount(wpn->GetPrimaryAmmoType());
 
 #ifdef EZ
-		// Use the second clip when ammo isn't used (for pulse pistol)
-		if (ammo2 <= 0 && wpn->Clip2() > 0)
+		// Use the second clip when ammo isn't used (for pulse pistol; ez2 only)
+		if ( IsGameModeEZ2() && ammo2 <= 0 && wpn->Clip2() > 0 )
 			ammo2 = wpn->Clip2();
 #endif
 	}

@@ -9,6 +9,7 @@
 
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "kbutton.h"
 #include "usercmd.h"
 #include "in_buttons.h"
@@ -1571,7 +1572,16 @@ int CInput::GetButtonBits( int bResetState )
 
 	if ( KeyState(&in_ducktoggle) )
 	{
-		bits |= IN_DUCK;
+		if ( ( IsGameModeHL2() || IsGameModeHL2R() ) && ( bits & IN_SPEED ) )
+		{
+			// HL2 20th Anniversary: pressing sprint while toggle-crouched stands the player up cleanly.
+			in_ducktoggle.state = 0;
+			bits &= ~IN_DUCK;
+		}
+		else
+		{
+			bits |= IN_DUCK;
+		}
 	}
 
 	// Cancel is a special flag

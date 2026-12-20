@@ -6,6 +6,8 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
+extern ConVar sv_aim_assist_vehicle;
 #include "engine/IEngineSound.h"
 #include "in_buttons.h"
 #include "ammodef.h"
@@ -747,7 +749,7 @@ void CPropJeep::Think( void )
 		Vector vecEyeDir, vecEyePos;
 		m_hPlayer->EyePositionAndVectors( &vecEyePos, &vecEyeDir, NULL, NULL );
 
-		if( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE )
+		if( g_pGameRules->GetAutoAimMode() == AUTOAIM_ON_CONSOLE || ( ( IsGameModeHL2() || IsGameModeHL2R() ) && sv_aim_assist_vehicle.GetBool() ) )
 		{
 			autoaim_params_t params;
 

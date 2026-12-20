@@ -6,6 +6,7 @@
 //===========================================================================//
 
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "soundent.h"
 #include "client.h"
 #include "decals.h"
@@ -53,6 +54,7 @@ public:
 
 	// Need to apply static decals here to get them into the signon buffer for the server appropriately
 	virtual void Activate();
+	virtual void OnRestore();
 
 	void	TriggerDecal( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 
@@ -109,6 +111,16 @@ void CDecal::Activate()
 		// if there IS a targetname, the decal sprays itself on when it is triggered.
 		SetThink ( &CDecal::SUB_DoNothing );
 		SetUse(&CDecal::TriggerDecal);
+	}
+}
+
+void CDecal::OnRestore()
+{
+	BaseClass::OnRestore();
+
+	if ( ( IsGameModeHL2() || IsGameModeHL2R() ) && !GetEntityName() )
+	{
+		StaticDecal();
 	}
 }
 
@@ -210,10 +222,14 @@ void CDecal::StaticDecal( void )
 
 	if ( canDraw )
 	{
-		engine->StaticDecal( position, m_nTexture, entityIndex, modelIndex, m_bLowPriority );
+		bool bLowPriority = ( IsGameModeHL2() || IsGameModeHL2R() ) ? false : m_bLowPriority;
+		engine->StaticDecal( position, m_nTexture, entityIndex, modelIndex, bLowPriority );
 	}
 
-	SUB_Remove();
+	if ( !IsGameModeHL2() && !IsGameModeHL2R() )
+	{
+		SUB_Remove();
+	}
 }
 
 

@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "decals.h"
 #include "basegrenade_shared.h"
+#include "game_mode_config.h"
 #include "shake.h"
 #include "engine/IEngineSound.h"
 
@@ -552,10 +553,13 @@ void CBaseGrenade::Precache( void )
 	PrecacheScriptSound( "BaseGrenade.Explode" );
 
 #ifdef EZ
-	// TODO: Shared global place to put this?
-	PrecacheParticleSystem( "ExplosionCore" );
-	PrecacheParticleSystem( "ExplosionEmbers" );
-	PrecacheParticleSystem( "ExplosionFlash" );
+	if ( !IsGameModeHL2() )
+	{
+		// TODO: Shared global place to put this?
+		PrecacheParticleSystem( "ExplosionCore" );
+		PrecacheParticleSystem( "ExplosionEmbers" );
+		PrecacheParticleSystem( "ExplosionFlash" );
+	}
 #endif
 }
 

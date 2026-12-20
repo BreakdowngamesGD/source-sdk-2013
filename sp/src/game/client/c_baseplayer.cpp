@@ -6,6 +6,7 @@
 //
 //===========================================================================//
 #include "cbase.h"
+#include "game_mode_config.h"
 #include "c_baseplayer.h"
 #include "flashlighteffect.h"
 #include "weapon_selection.h"
@@ -1322,8 +1323,8 @@ void C_BasePlayer::UpdateFlashlight()
 		if (!m_pFlashlight)
 		{
 #ifdef EZ
-			// Turned on the headlight; create it.
-			m_pFlashlight = new CFlashlightEffect( index, (flashlighttype)GetFlashlightType() );
+			// Turned on the headlight; create it (use stock FLASHLIGHT in HL2 / HL2R modes).
+			m_pFlashlight = new CFlashlightEffect( index, IsGameModeEZ2() ? (flashlighttype)GetFlashlightType() : FLASHLIGHT );
 #else
 			// Turned on the headlight; create it.
 			m_pFlashlight = new CFlashlightEffect( index );
@@ -1336,7 +1337,7 @@ void C_BasePlayer::UpdateFlashlight()
 		}
 
 #ifdef EZ2
-		if (!m_pFlashlight2)
+		if ( IsGameModeEZ2() && !m_pFlashlight2 )
 		{
 			// Turned on the headlight; create it.
 			m_pFlashlight2 = new CFlashlightEffect( index, HEADLAMP );
@@ -1356,8 +1357,16 @@ void C_BasePlayer::UpdateFlashlight()
 #ifndef EZ2
 		m_pFlashlight->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE );
 #else
-		m_pFlashlight->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE * 4 );
-		m_pFlashlight2->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE );
+		if ( IsGameModeEZ2() )
+		{
+			m_pFlashlight->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE * 4 );
+			if ( m_pFlashlight2 )
+				m_pFlashlight2->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE );
+		}
+		else
+		{
+			m_pFlashlight->UpdateLight( EyePosition(), vecForward, vecRight, vecUp, FLASHLIGHT_DISTANCE );
+		}
 #endif
 
 	}

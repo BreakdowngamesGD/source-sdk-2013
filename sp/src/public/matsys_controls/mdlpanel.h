@@ -64,7 +64,11 @@ public:
 	void SetLOD( int nLOD );
 
 	// Sets the current sequence
+#ifdef _WIN64
+	void SetSequence( int nSequence, bool bResetSequence = false );
+#else
 	void SetSequence( int nSequence );
+#endif
 
 	// Set the pose parameters
 	void SetPoseParameters( const float *pPoseParameters, int nCount );
@@ -101,7 +105,11 @@ public:
 	// Events
 	void DoAnimationEvents();
 	void DoAnimationEvents( CStudioHdr *pStudioHdr, int nSeqNum, float flTime, bool bNoLoop, MDLAnimEventState_t *pEventState );
+#ifdef _WIN64
+	virtual void FireEvent( const char *pszEventName, const char *pszEventOptions );
+#else
 	virtual void FireEvent( const char *pszEventName, const char *pszEventOptions ) { }
+#endif
 	void ResetAnimationEventState( MDLAnimEventState_t *pEventState );
 
 protected:
