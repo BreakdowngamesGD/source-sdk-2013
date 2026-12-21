@@ -55,7 +55,13 @@ protected:
 	// base data and accessors
 	char* m_pStringVal;
 	int m_intVal;
+#ifdef _WIN64
+	// Match engine-core's alignas(16) Vector4D so m_VecVal (+0x20) and m_Type (+0x30)
+	// align with materialsystem.dll's CMaterialVar ABI without altering ez2-sdk Vector4D globally.
+	alignas(16) Vector4D m_VecVal;
+#else
 	Vector4D m_VecVal;
+#endif
 
 	// member data. total = 4 bytes
 	uint8 m_Type : 4;

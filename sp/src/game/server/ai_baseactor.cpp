@@ -1940,10 +1940,13 @@ void CAI_BaseActor::MaintainLookTargets( float flInterval )
 
 	// DevMsg("pitch %.1f yaw %.1f\n", GetFlexWeight( "eyes_updown" ), GetFlexWeight( "eyes_rightleft" ) );
 
-	// blink
+	// blink (suppress automatic blinking when frozen in time or dead)
 	if (m_flBlinktime < gpGlobals->curtime)
 	{
-		Blink();
+		if ( GetPlaybackRate() > 0.0f && m_NPCState != NPC_STATE_DEAD && !IsEffectActive( EF_NODRAW ) )
+		{
+			Blink();
+		}
 		m_flBlinktime = gpGlobals->curtime + random->RandomFloat( 1.5, 4.5 );
 	}
 

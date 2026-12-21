@@ -51,7 +51,9 @@
 #include "posedebugger.h"
 #include "tier0/icommandline.h"
 #include "prediction.h"
+#if defined( REPLAY_ENABLED )
 #include "replay/replay_ragdoll.h"
+#endif
 #include "studio_stats.h"
 #include "tier1/callqueue.h"
 #ifdef MAPBASE

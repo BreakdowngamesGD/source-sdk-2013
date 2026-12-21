@@ -283,10 +283,16 @@ void CGlowObjectManager::ApplyEntityGlowEffects( const CViewSetup *pSetup, int n
 		// stencil bits set in the range we care about.                                                          //
 		//=======================================================================================================//
 		IMaterial *pMatHaloAddToScreen = materials->FindMaterial( "dev/halo_add_to_screen", TEXTURE_GROUP_OTHER, true );
+		if ( !pMatHaloAddToScreen || pMatHaloAddToScreen->IsErrorMaterial() )
+			return;
 
 		// Do not fade the glows out at all (weight = 1.0)
-		IMaterialVar *pDimVar = pMatHaloAddToScreen->FindVar( "$C0_X", NULL );
-		pDimVar->SetFloatValue( 1.0f );
+		bool bFoundDimVar = false;
+		IMaterialVar *pDimVar = pMatHaloAddToScreen->FindVar( "$C0_X", &bFoundDimVar, false );
+		if ( bFoundDimVar && pDimVar )
+		{
+			pDimVar->SetFloatValue( 1.0f );
+		}
 
 		// Set stencil state
 		ShaderStencilState_t stencilState;

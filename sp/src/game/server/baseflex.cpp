@@ -2916,10 +2916,13 @@ void CFlexCycler::Think( void )
 		}
 #endif
 
-		// blink
+		// blink (suppress automatic blinking when frozen in time)
 		if (m_blinktime < gpGlobals->curtime)
 		{
-			Blink();
+			if ( GetPlaybackRate() > 0.0f && !IsEffectActive( EF_NODRAW ) )
+			{
+				Blink();
+			}
 			m_blinktime = gpGlobals->curtime + random->RandomFloat( 1.5, 4.5 );
 		}
 	}
@@ -2943,7 +2946,7 @@ void CFlexCycler::Think( void )
 				m_lookTarget = EyePosition() + forward * 128 + right * random->RandomFloat(-64,64) + up * random->RandomFloat(-32,32);
 				m_looktime = gpGlobals->curtime + random->RandomFloat(0.3,1.0);
 
-				if (m_blinktime - 0.5 < gpGlobals->curtime)
+				if (m_blinktime - 0.5 < gpGlobals->curtime && GetPlaybackRate() > 0.0f && !IsEffectActive( EF_NODRAW ) )
 				{
 					Blink();
 				}

@@ -451,10 +451,16 @@ void CHistogram_entry_t::IssueQuery( int frm_num )
 
 	// First, set stencil bits where the colors match
 	IMaterial *test_mat=materials->FindMaterial( "dev/lumcompare", TEXTURE_GROUP_OTHER, true );
-	IMaterialVar *pMinVar = test_mat->FindVar( "$C0_X", NULL );
-	pMinVar->SetFloatValue( flTestRangeMin );
-	IMaterialVar *pMaxVar = test_mat->FindVar( "$C0_Y", NULL );
-	pMaxVar->SetFloatValue( flTestRangeMax );
+	if ( !test_mat || test_mat->IsErrorMaterial() )
+		return;
+	bool bFoundMin = false;
+	IMaterialVar *pMinVar = test_mat->FindVar( "$C0_X", &bFoundMin, false );
+	if ( bFoundMin && pMinVar )
+		pMinVar->SetFloatValue( flTestRangeMin );
+	bool bFoundMax = false;
+	IMaterialVar *pMaxVar = test_mat->FindVar( "$C0_Y", &bFoundMax, false );
+	if ( bFoundMax && pMaxVar )
+		pMaxVar->SetFloatValue( flTestRangeMax );
 	int scrx_min = FLerp( xl, ( xl + dest_width - 1 ), 0, 1, m_minx );
 	int scrx_max = FLerp( xl, ( xl + dest_width - 1 ), 0, 1, m_maxx );
 	int scry_min = FLerp( yl, ( yl + dest_height - 1 ), 0, 1, m_miny );
@@ -1651,8 +1657,8 @@ static float GetBloomAmount( void )
 #ifdef EZ2
 	if (bNVG)
 	{
-		// NVG bloom scale test
-		flBloomAmount *= r_nvg_bloom_scale.GetFloat();
+		// NVG bloom scale (clamped to prevent double-exposure / RT clipping)
+		flBloomAmount = MIN( flBloomAmount * r_nvg_bloom_scale.GetFloat(), 3.0f );
 	}
 #endif
 
@@ -1797,7 +1803,7 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext, float f
 	// Gaussian blur y rt1 to rt0
 	SetRenderTargetAndViewPort( dest_rt0 );
 	IMaterialVar *pBloomAmountVar = yblur_mat->FindVar( "$bloomamount", NULL );
-	pBloomAmountVar->SetFloatValue( 1.0f ); // the bloom amount is now applied in engine_post or bloomadd materials
+	pBloomAmountVar->SetFloatValue( flBloomScale ); // apply bloom scale into 8-bit RT so bright highlights saturate cleanly to [0,1] before Engine_Post + CC LUT
 	pRenderContext->DrawScreenSpaceRectangle(	yblur_mat, 0, 0, nSrcWidth / 4, nSrcHeight / 4,
 												0, 0, nSrcWidth / 4 - 1, nSrcHeight / 4 - 1,
 												nSrcWidth / 4, nSrcHeight / 4 );
@@ -2884,8 +2890,10 @@ bool CMotionBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 		return false;
 
 	m_pMaterialParamViewport = pMaterial->FindVar( "$MotionBlurViewportInternal", &bFoundVar, false );
-	if ( bFoundVar == false)
-		return false;
+	if ( bFoundVar == false )
+	{
+		m_pMaterialParamViewport = NULL;
+	}
 
 	return true;
 }
@@ -3392,6 +3400,13 @@ void DoDepthOfField( const CViewSetup &viewSetup )
 		return;
 	}
 
+	// Verify dev/depth_of_field resolves to a real DepthOfField shader before touching RTs or drawing a fullscreen quad
+	IMaterial *pMatDOF = materials->FindMaterial( "dev/depth_of_field", TEXTURE_GROUP_OTHER, true );
+	if ( pMatDOF == NULL || pMatDOF->IsErrorMaterial() || Q_stristr( pMatDOF->GetShaderName(), "DepthOfField" ) == NULL )
+	{
+		return;
+	}
+
 	// Copy from backbuffer to _rt_FullFrameFB
 	UpdateScreenEffectTexture( 0, viewSetup.x, viewSetup.y, viewSetup.width, viewSetup.height, false ); // Do we need to check if we already did this?
 
@@ -3429,8 +3444,11 @@ void DoDepthOfField( const CViewSetup &viewSetup )
 
 		IMaterial *pMat = materials->FindMaterial( "dev/blurgaussian_3x3", TEXTURE_GROUP_OTHER, true );
 
-		if ( pMat == NULL )
+		if ( pMat == NULL || pMat->IsErrorMaterial() )
+		{
+			pRenderContext->PopRenderTargetAndViewport();
 			return;
+		}
 
 		SetMaterialVarFloat( pMat, "$c0_x", 0.5f / (float)dest_rt0->GetActualWidth() );
 		SetMaterialVarFloat( pMat, "$c0_y", 0.5f / (float)dest_rt0->GetActualHeight() );
@@ -3449,11 +3467,6 @@ void DoDepthOfField( const CViewSetup &viewSetup )
 	}
 
 	// Render depth-of-field quad 
-	IMaterial *pMatDOF = materials->FindMaterial( "dev/depth_of_field", TEXTURE_GROUP_OTHER, true );
-
-	if ( pMatDOF == NULL )
-		return;
-
 	SetMaterialVarFloat( pMatDOF, "$nearPlane", viewSetup.zNear );
 	SetMaterialVarFloat( pMatDOF, "$farPlane", viewSetup.zFar );
 

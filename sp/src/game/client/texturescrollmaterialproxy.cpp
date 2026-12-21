@@ -52,11 +52,22 @@ CTextureScrollMaterialProxy::~CTextureScrollMaterialProxy()
 bool CTextureScrollMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues )
 {
 	char const* pScrollVarName = pKeyValues->GetString( "textureScrollVar" );
-	if( !pScrollVarName )
+	if( !pScrollVarName || !pScrollVarName[0] )
 		return false;
+
+	// Normalize malformed double-dollar variable names (e.g. "$$baseTextureTransform" in ruralwater_river.vmt)
+	if ( pScrollVarName[0] == '$' && pScrollVarName[1] == '$' )
+	{
+		pScrollVarName++;
+	}
 
 	bool foundVar;
 	m_pTextureScrollVar = pMaterial->FindVar( pScrollVarName, &foundVar, false );
+	if( !foundVar && !Q_stricmp( pScrollVarName, "$basetexturetransform" ) )
+	{
+		// Water shaders use $bumptransform instead of $basetexturetransform
+		m_pTextureScrollVar = pMaterial->FindVar( "$bumptransform", &foundVar, false );
+	}
 	if( !foundVar )
 		return false;
 

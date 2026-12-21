@@ -46,6 +46,8 @@
 #include "iviewrender_beams.h"
 #include "tier0/vprof.h"
 #include "game_mode_config.h"
+#include "client_smoketest_crash.h"
+#include "client_dev_overlay.h"
 #include "engine/IEngineTrace.h"
 #include "engine/ivmodelinfo.h"
 #include "physics.h"
@@ -923,6 +925,10 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 	ConnectTier2Libraries( &appSystemFactory, 1 );
 	ConnectTier3Libraries( &appSystemFactory, 1 );
 
+	ClientDiag::InstallCrashHandler();
+	ClientDiag::SetPass( "ClientInit" );
+	ClientDiag::SmokeTest_OnInit();
+
 #ifndef NO_STEAM
 	ClientSteamContext().Activate();
 
@@ -1276,6 +1282,7 @@ bool CHLClient::ReplayPostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::PostInit()
 {
+	ClientDiag::SetPass( "ClientPostInit" );
 	IGameSystem::PostInitAllSystems();
 
 #ifdef SIXENSE
@@ -1346,6 +1353,9 @@ void CHLClient::PostInit()
 		}
 	}
 #endif // GAMEPADUI
+	ClientDev::CreateOverlayPanel( enginevgui ? enginevgui->GetPanel( PANEL_CLIENTDLL_TOOLS ) : 0 );
+	ClientDev::SpatialAudio_Init();
+	ClientDiag::SmokeTest_OnPostInit();
 }
 
 //-----------------------------------------------------------------------------
@@ -1353,6 +1363,9 @@ void CHLClient::PostInit()
 //-----------------------------------------------------------------------------
 void CHLClient::Shutdown( void )
 {
+	ClientDiag::SetPass( "ClientShutdown" );
+	ClientDiag::SmokeTest_OnShutdown();
+
     if (g_pAchievementsAndStatsInterface)
     {
         g_pAchievementsAndStatsInterface->ReleasePanel();
@@ -1401,6 +1414,8 @@ void CHLClient::Shutdown( void )
 #endif // GAMEPADUI
 	
 	gHUD.Shutdown();
+	ClientDev::SpatialAudio_Shutdown();
+	ClientDev::DestroyOverlayPanel();
 	VGui_Shutdown();
 	
 	ParticleMgr()->Term();
@@ -1433,6 +1448,7 @@ void CHLClient::Shutdown( void )
 	// NVNT Disconnect haptics system
 	DisconnectHaptics();
 #endif
+	ClientDiag::UninstallCrashHandler();
 }
 
 
@@ -1472,6 +1488,11 @@ void CHLClient::HudProcessInput( bool bActive )
 //-----------------------------------------------------------------------------
 void CHLClient::HudUpdate( bool bActive )
 {
+	ClientDev::Prof_BeginHud();
+	ClientDiag::SetPass( "HudUpdate" );
+	ClientDev::SimPacing_Step( gpGlobals );
+	ClientDev::PollHotkeys();
+	ClientDiag::SmokeTest_OnFrame();
 	float frametime = gpGlobals->frametime;
 
 #if defined( TF_CLIENT_DLL )
@@ -1520,6 +1541,7 @@ void CHLClient::HudUpdate( bool bActive )
 	if (g_pGamepadUI != nullptr)
 		g_pGamepadUI->OnUpdate( frametime );
 #endif // GAMEPADUI
+	ClientDev::Prof_EndHud();
 }
 
 //-----------------------------------------------------------------------------
@@ -1726,7 +1748,15 @@ void CHLClient::View_Render( vrect_t *rect )
 	if ( rect->width == 0 || rect->height == 0 )
 		return;
 
+	ClientDiag::SetPass( "View_Render" );
+	ClientDev::Prof_BeginView();
 	view->Render( rect );
+	ClientDev::Prof_EndView();
+	if ( const CViewSetup *pViewSetup = view->GetPlayerViewSetup() )
+	{
+		ClientDev::SpatialAudio_UpdateListener( pViewSetup->origin, pViewSetup->angles );
+	}
+	ClientDiag::SetPass( "View_Render_Done" );
 	UpdatePerfStats();
 }
 
@@ -1803,6 +1833,9 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 	if (g_bLevelInitialized)
 		return;
 	g_bLevelInitialized = true;
+
+	ClientDiag::SetPass( "LevelInitPreEntity" );
+	ClientDiag::SmokeTest_OnLevelInitPreEntity( pMapName );
 
 	input->LevelInit();
 
@@ -1894,6 +1927,7 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 //-----------------------------------------------------------------------------
 void CHLClient::LevelInitPostEntity( )
 {
+	ClientDiag::SetPass( "LevelInitPostEntity" );
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
 	internalCenterPrint->Clear();
@@ -1902,6 +1936,7 @@ void CHLClient::LevelInitPostEntity( )
 	if (g_pGamepadUI != nullptr)
 		g_pGamepadUI->OnLevelInitializePostEntity();
 #endif // GAMEPADUI
+	ClientDiag::SmokeTest_OnLevelInitPostEntity();
 }
 
 //-----------------------------------------------------------------------------
@@ -1933,6 +1968,9 @@ void CHLClient::LevelShutdown( void )
 		return;
 
 	g_bLevelInitialized = false;
+
+	ClientDiag::SetPass( "LevelShutdown" );
+	ClientDiag::SmokeTest_OnLevelShutdown();
 
 	// Disable abs recomputations when everything is shutting down
 	CBaseEntity::EnableAbsRecomputations( false );
@@ -2510,6 +2548,7 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 	case FRAME_RENDER_START:
 		{
 			VPROF( "CHLClient::FrameStageNotify FRAME_RENDER_START" );
+			ClientDiag::SetPass( "FrameRenderStart" );
 
 			// Last thing before rendering, run simulation.
 			OnRenderStart();
@@ -2519,6 +2558,7 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 	case FRAME_RENDER_END:
 		{
 			VPROF( "CHLClient::FrameStageNotify FRAME_RENDER_END" );
+			ClientDiag::SetPass( "FrameRenderEnd" );
 			OnRenderEnd();
 
 			PREDICTION_SPEWVALUECHANGES();
@@ -2528,6 +2568,8 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 	case FRAME_NET_UPDATE_START:
 		{
 			VPROF( "CHLClient::FrameStageNotify FRAME_NET_UPDATE_START" );
+			ClientDiag::SetPass( "FrameNetUpdateStart" );
+			ClientDev::Prof_BeginNet();
 			// disabled all recomputations while we update entities
 			C_BaseEntity::EnableAbsRecomputations( false );
 			C_BaseEntity::SetAbsQueriesValid( false );
@@ -2539,6 +2581,7 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 		break;
 	case FRAME_NET_UPDATE_END:
 		{
+			ClientDev::Prof_EndNet();
 			ProcessCacheUsedMaterials();
 
 			// reenable abs recomputation since now all entities have been updated
@@ -2569,6 +2612,8 @@ void CHLClient::FrameStageNotify( ClientFrameStage_t curStage )
 		break;
 	case FRAME_START:
 		{
+			ClientDev::Prof_BeginFrame();
+			ClientDiag::SetPass( "FrameStart" );
 			// Mark the frame as open for client fx additions
 			SetFXCreationAllowed( true );
 			SetBeamCreationAllowed( true );

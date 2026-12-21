@@ -3381,12 +3381,18 @@ char const *CChoreoScene::TimeZoomName( int i )
 //-----------------------------------------------------------------------------
 int CChoreoScene::GetTimeZoom( char const *tool )
 {
+	if ( !tool || !tool[0] )
+		return 100;
+
 	// If not present add it
 	int idx = m_TimeZoomLookup.Find( tool );
 	if ( idx == m_TimeZoomLookup.InvalidIndex() )
 	{
 		idx = m_TimeZoomLookup.Insert( tool, 100 );
 	}
+
+	if ( !m_TimeZoomLookup.IsValidIndex( idx ) )
+		return 100;
 
 	return m_TimeZoomLookup[ idx ];
 }
@@ -3398,47 +3404,70 @@ int CChoreoScene::GetTimeZoom( char const *tool )
 //-----------------------------------------------------------------------------
 void CChoreoScene::SetTimeZoom( char const *tool, int tz )
 {
-	// If not present add it
+	if ( !tool || !tool[0] )
+		return;
+
+	if ( tz <= 0 )
+		tz = 100;
+
+	// If not present add it (avoid duplicate RB-tree inserts)
 	int idx = m_TimeZoomLookup.Find( tool );
 	if ( idx == m_TimeZoomLookup.InvalidIndex() )
 	{
-		idx = m_TimeZoomLookup.Insert( tool, 100 );
+		idx = m_TimeZoomLookup.Insert( tool, tz );
+		return;
 	}
 
-	m_TimeZoomLookup[ idx ] = tz;
+	if ( m_TimeZoomLookup.IsValidIndex( idx ) )
+	{
+		m_TimeZoomLookup[ idx ] = tz;
+	}
 }
 
 void CChoreoScene::ParseScaleSettings( ISceneTokenProcessor *tokenizer, CChoreoScene *scene )
 {
+	if ( !tokenizer || !scene )
+		return;
+
 	tokenizer->GetToken( true );
 
-	if ( stricmp( tokenizer->CurrentToken(), "{" ) )
+	const char *tok = tokenizer->CurrentToken();
+	if ( !tok || stricmp( tok, "{" ) )
+	{
 		tokenizer->Error( "expecting {\n" );
+		return;
+	}
 	
 	while ( 1 )
 	{
 		// Parse until }
 		tokenizer->GetToken( true );
 		
-		if ( strlen( tokenizer->CurrentToken() ) <= 0 )
+		tok = tokenizer->CurrentToken();
+		if ( !tok || !tok[0] )
 		{
 			tokenizer->Error( "expecting scalesettings data\n" );
 			break;
 		}
 		
-		if ( !Q_stricmp( tokenizer->CurrentToken(), "}" ) )
+		if ( !Q_stricmp( tok, "}" ) )
 			break;
 
 		char tool[ 256 ];
-		Q_strncpy( tool, tokenizer->CurrentToken(), sizeof( tool ) );
+		Q_strncpy( tool, tok, sizeof( tool ) );
+		tool[ sizeof( tool ) - 1 ] = '\0';
 
 		tokenizer->GetToken( false );
 
-		int tz = Q_atoi( tokenizer->CurrentToken() );
+		const char *valTok = tokenizer->CurrentToken();
+		int tz = ( valTok && valTok[0] ) ? Q_atoi( valTok ) : 100;
 		if ( tz <= 0 )
 			tz = 100;
 
-		scene->SetTimeZoom( tool, tz );
+		if ( tool[0] != '\0' )
+		{
+			scene->SetTimeZoom( tool, tz );
+		}
 	}
 }
 

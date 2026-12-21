@@ -17,6 +17,9 @@
 #include <vgui/ILocalize.h>
 #include "KeyValues.h"
 #include "filesystem.h"
+#include "game_mode_config.h"
+
+extern const char *GetActiveHL2Expansion();
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -670,6 +673,64 @@ void CHudCredits::DrawLogo( void )
 	vgui::HScheme scheme = vgui::scheme()->GetScheme( "ClientScheme" );
 #endif
 	vgui::HFont m_hTFont = vgui::scheme()->GetIScheme(scheme)->GetFont( szLogoFont );
+
+	// In HL2 / HL2R mode, runtime/hl2/resource/clientscheme.res maps ClientTitleFont to "HalfLife2",
+	// where lowercase letters in Episode 1/2 title cards ("== episode two==") render as HUD weapon icons.
+	// Resolve the expansion's dedicated HL2EP1 / HL2EP2 font face when running Episode One or Two.
+	if ( ( IsGameModeHL2() || IsGameModeHL2R() ) && hl2_episodic.GetBool()
+#ifdef MAPBASE
+		&& m_szLogoFont[0] == '\0'
+#endif
+		)
+	{
+		const char *pszExpansion = GetActiveHL2Expansion();
+		const char *pszMapName = engine ? engine->GetLevelName() : "";
+		bool bIsEp2 = ( pszExpansion && Q_stricmp( pszExpansion, "ep2" ) == 0 ) || ( pszMapName && Q_stristr( pszMapName, "ep2_" ) != NULL );
+		bool bIsEp1 = !bIsEp2 && ( ( pszExpansion && Q_stricmp( pszExpansion, "episodic" ) == 0 ) || ( pszMapName && Q_stristr( pszMapName, "ep1_" ) != NULL ) );
+
+		if ( bIsEp2 || bIsEp1 )
+		{
+			const char *pszFace = bIsEp2 ? "HL2EP2" : "HL2EP1";
+			const char *pszTtf  = bIsEp2 ? "resource/hl2ep2.ttf" : "resource/hl2ep1.ttf";
+			int nDesiredTall = vgui::scheme()->GetProportionalScaledValueEx( scheme, 34 );
+
+			static vgui::HFont s_hEp1TitleFont = vgui::INVALID_FONT;
+			static int s_nEp1TitleTall = 0;
+			static vgui::HFont s_hEp2TitleFont = vgui::INVALID_FONT;
+			static int s_nEp2TitleTall = 0;
+
+			vgui::HFont &hCachedFont = bIsEp2 ? s_hEp2TitleFont : s_hEp1TitleFont;
+			int &nCachedTall = bIsEp2 ? s_nEp2TitleTall : s_nEp1TitleTall;
+
+			if ( hCachedFont == vgui::INVALID_FONT || nCachedTall != nDesiredTall )
+			{
+				if ( filesystem && filesystem->FileExists( pszTtf, "GAME" ) )
+				{
+					surface()->AddCustomFontFile( pszFace, pszTtf );
+				}
+				if ( hCachedFont == vgui::INVALID_FONT )
+				{
+					hCachedFont = surface()->CreateFont();
+				}
+				if ( hCachedFont != vgui::INVALID_FONT )
+				{
+					if ( surface()->SetFontGlyphSet( hCachedFont, pszFace, nDesiredTall, 0, 0, 0, vgui::ISurface::FONTFLAG_ANTIALIAS ) )
+					{
+						nCachedTall = nDesiredTall;
+					}
+					else
+					{
+						hCachedFont = vgui::INVALID_FONT;
+					}
+				}
+			}
+
+			if ( hCachedFont != vgui::INVALID_FONT )
+			{
+				m_hTFont = hCachedFont;
+			}
+		}
+	}
 
 	int iFontTall = surface()->GetFontTall ( m_hTFont );
 

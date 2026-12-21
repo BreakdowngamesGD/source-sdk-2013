@@ -15,6 +15,10 @@
 #include <vgui_controls/AnimationController.h>
 #include "iinput.h"
 #include "ienginevgui.h"
+#include "scenefilecache/ISceneFileCache.h"
+#include "SoundEmitterSystem/isoundemittersystembase.h"
+#include <vgui/ILocalize.h>
+#include "materialsystem/imaterialsystem.h"
 #ifdef EZ2
 #include "ez2/c_ez2_player.h"
 #include "materialsystem/itexture.h"
@@ -25,6 +29,8 @@
 #include "tier0/memdbgon.h"
 
 extern bool g_bRollingCredits;
+extern ISceneFileCache *scenefilecache;
+extern ISoundEmitterSystemBase *soundemitterbase;
 
 ConVar fov_desired( "fov_desired", "75", FCVAR_ARCHIVE | FCVAR_USERINFO, "Sets the base field-of-view.", true, 75.0, true, 120.0 );
 
@@ -67,51 +73,154 @@ static void FindSteamHL2Root( char *pszOut, int nOutSize )
 	}
 }
 
+static void RemoveExpansionSearchPaths( const char *pszSteamRoot )
+{
+	if ( !filesystem || !pszSteamRoot || !pszSteamRoot[0] )
+		return;
+
+	static const char *s_pszExpansionPaths[] = {
+		"episodic\\ep1_sound_vo_english.vpk",
+		"episodic\\ep1_pak.vpk",
+		"episodic",
+		"ep2\\ep2_sound_vo_english.vpk",
+		"ep2\\ep2_pak.vpk",
+		"ep2",
+		"lostcoast\\lostcoast_sound_vo_english.vpk",
+		"lostcoast\\lostcoast_pak.vpk",
+		"lostcoast",
+	};
+
+	char szPath[MAX_PATH];
+	for ( int i = 0; i < ARRAYSIZE( s_pszExpansionPaths ); ++i )
+	{
+		Q_snprintf( szPath, sizeof( szPath ), "%s\\%s", pszSteamRoot, s_pszExpansionPaths[i] );
+		filesystem->RemoveSearchPath( szPath, "GAME" );
+		filesystem->RemoveSearchPath( szPath, "MOD" );
+	}
+}
+
+static void AddExpansionPathToHead( const char *pszSteamRoot, const char *pszRelPath )
+{
+	char szPath[MAX_PATH];
+	Q_snprintf( szPath, sizeof( szPath ), "%s\\%s", pszSteamRoot, pszRelPath );
+	filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_HEAD );
+	filesystem->AddSearchPath( szPath, "MOD", PATH_ADD_TO_HEAD );
+}
+
+static char s_szActiveHL2Expansion[32] = "hl2";
+
+const char *GetActiveHL2Expansion()
+{
+	return s_szActiveHL2Expansion;
+}
+
 static void LazyMountHL2Expansion( const char *pszGame )
 {
 	if ( !filesystem || !pszGame )
 		return;
 
-	static bool s_bMountedEpisodic = false;
-	static bool s_bMountedEp2 = false;
-	static bool s_bMountedLostCoast = false;
+	const char *pszCanonical = "hl2";
+	if ( Q_stricmp( pszGame, "episodic" ) == 0 || Q_stricmp( pszGame, "ep1" ) == 0 )
+		pszCanonical = "episodic";
+	else if ( Q_stricmp( pszGame, "ep2" ) == 0 )
+		pszCanonical = "ep2";
+	else if ( Q_stricmp( pszGame, "lostcoast" ) == 0 )
+		pszCanonical = "lostcoast";
+
+	if ( Q_stricmp( s_szActiveHL2Expansion, pszCanonical ) == 0 )
+		return;
 
 	char szSteamRoot[MAX_PATH];
 	FindSteamHL2Root( szSteamRoot, sizeof( szSteamRoot ) );
 
-	char szPath[MAX_PATH];
-	if ( ( Q_stricmp( pszGame, "episodic" ) == 0 || Q_stricmp( pszGame, "ep2" ) == 0 ) && !s_bMountedEpisodic )
+	// Clear previously mounted expansion paths so the active expansion always wins above base hl2 / hl2_complete
+	RemoveExpansionSearchPaths( szSteamRoot );
+
+	// PATH_ADD_TO_HEAD pushes onto the front, so add lowest-priority first and highest-priority last.
+	if ( Q_stricmp( pszCanonical, "episodic" ) == 0 || Q_stricmp( pszCanonical, "ep2" ) == 0 )
 	{
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\episodic\\ep1_sound_vo_english.vpk", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\episodic\\ep1_pak.vpk", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\episodic", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		s_bMountedEpisodic = true;
-		Msg( "[MenuHub] Lazily mounted Episode One assets from '%s\\episodic'.\n", szSteamRoot );
+		AddExpansionPathToHead( szSteamRoot, "episodic" );
+		AddExpansionPathToHead( szSteamRoot, "episodic\\ep1_pak.vpk" );
+		AddExpansionPathToHead( szSteamRoot, "episodic\\ep1_sound_vo_english.vpk" );
+		Msg( "[MenuHub] Mounted Episode One assets at HEAD from '%s\\episodic'.\n", szSteamRoot );
 	}
 
-	if ( Q_stricmp( pszGame, "ep2" ) == 0 && !s_bMountedEp2 )
+	if ( Q_stricmp( pszCanonical, "ep2" ) == 0 )
 	{
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\ep2\\ep2_sound_vo_english.vpk", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\ep2\\ep2_pak.vpk", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\ep2", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		s_bMountedEp2 = true;
-		Msg( "[MenuHub] Lazily mounted Episode Two assets from '%s\\ep2'.\n", szSteamRoot );
+		AddExpansionPathToHead( szSteamRoot, "ep2" );
+		AddExpansionPathToHead( szSteamRoot, "ep2\\ep2_pak.vpk" );
+		AddExpansionPathToHead( szSteamRoot, "ep2\\ep2_sound_vo_english.vpk" );
+		Msg( "[MenuHub] Mounted Episode Two assets at HEAD from '%s\\ep2'.\n", szSteamRoot );
 	}
 
-	if ( Q_stricmp( pszGame, "lostcoast" ) == 0 && !s_bMountedLostCoast )
+	if ( Q_stricmp( pszCanonical, "lostcoast" ) == 0 )
 	{
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\lostcoast\\lostcoast_pak.vpk", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		Q_snprintf( szPath, sizeof( szPath ), "%s\\lostcoast", szSteamRoot );
-		filesystem->AddSearchPath( szPath, "GAME", PATH_ADD_TO_TAIL );
-		s_bMountedLostCoast = true;
-		Msg( "[MenuHub] Lazily mounted Lost Coast assets from '%s\\lostcoast'.\n", szSteamRoot );
+		AddExpansionPathToHead( szSteamRoot, "lostcoast" );
+		AddExpansionPathToHead( szSteamRoot, "lostcoast\\lostcoast_pak.vpk" );
+		AddExpansionPathToHead( szSteamRoot, "lostcoast\\lostcoast_sound_vo_english.vpk" );
+		Msg( "[MenuHub] Mounted Lost Coast assets at HEAD from '%s\\lostcoast'.\n", szSteamRoot );
+	}
+
+	Q_strncpy( s_szActiveHL2Expansion, pszCanonical, sizeof( s_szActiveHL2Expansion ) );
+
+	// Register expansion custom title fonts (HL2EP1 / HL2EP2) from mounted read-only Steam paths
+	if ( vgui::surface() )
+	{
+		if ( ( Q_stricmp( pszCanonical, "episodic" ) == 0 || Q_stricmp( pszCanonical, "ep2" ) == 0 ) &&
+			filesystem->FileExists( "resource/hl2ep1.ttf", "GAME" ) )
+		{
+			vgui::surface()->AddCustomFontFile( "HL2EP1", "resource/hl2ep1.ttf" );
+		}
+		if ( Q_stricmp( pszCanonical, "ep2" ) == 0 &&
+			filesystem->FileExists( "resource/hl2ep2.ttf", "GAME" ) )
+		{
+			vgui::surface()->AddCustomFontFile( "HL2EP2", "resource/hl2ep2.ttf" );
+		}
+	}
+
+	// Sync hl2_episodic gameplay/scene flag with the active campaign
+	ConVarRef hl2_episodicRef( "hl2_episodic" );
+	if ( hl2_episodicRef.IsValid() )
+	{
+		bool bEpisodic = ( Q_stricmp( pszCanonical, "episodic" ) == 0 || Q_stricmp( pszCanonical, "ep2" ) == 0 );
+		hl2_episodicRef.SetValue( bEpisodic ? 1 : 0 );
+	}
+
+	// Reload scenes.image from the newly prioritized search path (singleton shared by client & server)
+	if ( scenefilecache )
+	{
+		scenefilecache->Reload();
+	}
+
+	// Flush soundemitterbase so scripts/game_sounds_manifest.txt is unconditionally re-parsed
+	// (ModShutdown/ModInit is a no-op when both client and server hold an init refcount)
+	if ( soundemitterbase )
+	{
+		soundemitterbase->Flush();
+	}
+
+	// Reload expansion localization & closed-caption tables
+	if ( g_pVGuiLocalize )
+	{
+		g_pVGuiLocalize->AddFile( "resource/closecaption_%language%.txt", "GAME", true );
+		if ( Q_stricmp( pszCanonical, "episodic" ) == 0 || Q_stricmp( pszCanonical, "ep2" ) == 0 )
+		{
+			g_pVGuiLocalize->AddFile( "resource/episodic_%language%.txt", "GAME", true );
+		}
+		if ( Q_stricmp( pszCanonical, "ep2" ) == 0 )
+		{
+			g_pVGuiLocalize->AddFile( "resource/ep2_%language%.txt", "GAME", true );
+		}
+		if ( Q_stricmp( pszCanonical, "lostcoast" ) == 0 )
+		{
+			g_pVGuiLocalize->AddFile( "resource/lostcoast_%language%.txt", "GAME", true );
+		}
+	}
+
+	// Uncache unused materials so expansion material overrides take effect cleanly
+	if ( materials )
+	{
+		materials->UncacheUnusedMaterials( true );
 	}
 }
 
@@ -158,12 +267,11 @@ static void LaunchHL2HubGame( const char *pszGame, bool bCommentary )
 
 	Msg( "[MenuHub] Clicked '%s' (game='%s', entry='%s', commentary=%d)\n", pszDisplayName, pszCanonicalKey, pszEntryMap, bCommentary ? 1 : 0 );
 
+	// Always ensure active expansion search paths + scenes.image / soundscripts are active
+	LazyMountHL2Expansion( pszCanonicalKey );
+
 	char szMapPath[MAX_PATH];
 	Q_snprintf( szMapPath, sizeof( szMapPath ), "maps/%s.bsp", pszEntryMap );
-	if ( filesystem && !filesystem->FileExists( szMapPath, "GAME" ) )
-	{
-		LazyMountHL2Expansion( pszCanonicalKey );
-	}
 
 	if ( !filesystem || !filesystem->FileExists( szMapPath, "GAME" ) )
 	{
@@ -220,12 +328,11 @@ static void SelectHL2HubGame( const char *pszGame )
 
 	Msg( "[MenuHub] Opened submenu for '%s' (game='%s').\n", pszDisplayName, pszCanonicalKey );
 
+	// Always ensure active expansion search paths + scenes.image / soundscripts are active
+	LazyMountHL2Expansion( pszCanonicalKey );
+
 	char szMapPath[MAX_PATH];
 	Q_snprintf( szMapPath, sizeof( szMapPath ), "maps/%s.bsp", pszEntryMap );
-	if ( filesystem && !filesystem->FileExists( szMapPath, "GAME" ) )
-	{
-		LazyMountHL2Expansion( pszCanonicalKey );
-	}
 
 	if ( !filesystem || !filesystem->FileExists( szMapPath, "GAME" ) )
 	{
